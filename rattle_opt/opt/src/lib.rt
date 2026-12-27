@@ -1,0 +1,153 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Verified AVX2 SIMD kernels for `chromium-zlib` (`adler32_opt` and `slide_hash_opt`),
+//! proved mathematically equivalent to `chromium_zlib_base` under Regime A (0 LSB drift, 0 axioms).
+
+use core::simd::prelude::*;
+use chromium_zlib_base::ADLER_BASE;
+
+ghost { from Rattle.chromium_zlib_base.specs use adler32_spec, slide_list };
+
+pub const ADLER_OPT_MAX_BLOCKS: usize = 172; // 172 * 32 = 5504 <= NMAX (5552)
+
+/// Load 8 consecutive bytes and zero-extend to `u32x8` with zero runtime bounds checks.
+#[inline]
+fn load8_u32x8(buf: &[u8], off: usize) -> u32x8
+    requires { off + 8 ≤ length buf.now }
+    ensures exact { result ≡ take 8 (drop off buf.now) }
+    ensures bounds { specs.bounded8 255 result }
+{
+    u8x8::from_slice(&buf[off..off + 8]).cast::<u32>()
+}
+
+/// AVX2 `u32x8` column-accumulator Adler-32 kernel processing 32 bytes/iteration
+/// in batches of up to 172 blocks (5504 bytes <= NMAX) before reducing modulo 65521.
+#[inline(never)]
+pub fn adler32_opt(adler: u32, buf: &[u8]) -> u32
+    ensures { result ≡ adler32_spec adler buf.now }
+{
+    let mut s1: u32 = (adler & 0xffff) % ADLER_BASE;
+    let mut s2: u32 = (adler >> 16) % ADLER_BASE;
+    let n = buf.len();
+    let mut pos: usize = 0;
+
+    'batches: while n - pos >= 32 {
+        let blocks = (n - pos) / 32;
+        let batch = if blocks >= ADLER_OPT_MAX_BLOCKS { ADLER_OPT_MAX_BLOCKS } else { blocks };
+
+        let mut c0: u32x8 = u32x8::splat(0);
+        let mut c1: u32x8 = u32x8::splat(0);
+        let mut c2: u32x8 = u32x8::splat(0);
+        let mut c3: u32x8 = u32x8::splat(0);
+
+        let mut p0: u32x8 = u32x8::splat(0);
+        let mut p1: u32x8 = u32x8::splat(0);
+        let mut p2: u32x8 = u32x8::splat(0);
+        let mut p3: u32x8 = u32x8::splat(0);
+
+        let mut k: usize = 0;
+        'inner: while k < batch {
+            let off = pos + k * 32;
+            let b0: u32x8 = load8_u32x8(buf, off);
+            let b1: u32x8 = load8_u32x8(buf, off + 8);
+            let b2: u32x8 = load8_u32x8(buf, off + 16);
+            let b3: u32x8 = load8_u32x8(buf, off + 24);
+
+            p0 = p0 + c0;
+            c0 = c0 + b0;
+            p1 = p1 + c1;
+            c1 = c1 + b1;
+            p2 = p2 + c2;
+            c2 = c2 + b2;
+            p3 = p3 + c3;
+            c3 = c3 + b3;
+
+            k += 1;
+        }
+
+        let w0: u32x8 = u32x8::from_array([32, 31, 30, 29, 28, 27, 26, 25]);
+        let w1: u32x8 = u32x8::from_array([24, 23, 22, 21, 20, 19, 18, 17]);
+        let w2: u32x8 = u32x8::from_array([16, 15, 14, 13, 12, 11, 10, 9]);
+        let w3: u32x8 = u32x8::from_array([8, 7, 6, 5, 4, 3, 2, 1]);
+
+        let sum_c: u32 = ((c0 + c1) + (c2 + c3)).reduce_sum();
+        let sum_p: u32 = ((p0 + p1) + (p2 + p3)).reduce_sum();
+        let sum_w: u32 = ((c0 * w0 + c1 * w1) + (c2 * w2 + c3 * w3)).reduce_sum();
+
+        let b32: u32 = batch as u32;
+        s2 = (s2 + 32 * b32 * s1 + 32 * sum_p + sum_w) % ADLER_BASE;
+        s1 = (s1 + sum_c) % ADLER_BASE;
+        pos += batch * 32;
+    }
+
+    'tail: while pos < n {
+        s1 += buf[pos] as u32;
+        s2 += s1;
+        pos += 1;
+    }
+    s1 %= ADLER_BASE;
+    s2 %= ADLER_BASE;
+
+    s1 + (s2 << 16)
+}
+
+/// AVX2 `u16x16` saturating subtraction for `slide_hash`, processing 16 entries (32 bytes)
+/// per vector iteration with an exact scalar tail for arbitrary lengths.
+#[inline(never)]
+pub fn slide_hash_opt(table: &mut [u16], wsize: u16)
+    ensures { table.new ≡ slide_list wsize table.old }
+{
+    let n = table.len();
+    let vw: u16x16 = u16x16::splat(wsize);
+    let mut pos: usize = 0;
+
+    'simd: while n - pos >= 16 {
+        let v: u16x16 = u16x16::from_slice(&table[pos..]);
+        let out: u16x16 = v.saturating_sub(vw);
+        out.copy_to_slice(&mut table[pos..]);
+        pos += 16;
+    }
+
+    'tail: while pos < n {
+        let m = table[pos];
+        table[pos] = if m >= wsize { m - wsize } else { 0 };
+        pos += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chromium_zlib_base::{adler32_base, slide_hash_base};
+
+    #[test]
+    fn test_adler32_opt_matches_base() {
+        let buf: [u8; 36] = [
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+            17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+            255, 254, 0, 128,
+        ];
+        assert!(adler32_opt(1, &buf) == adler32_base(1, &buf));
+        assert!(adler32_opt(0xfff0fff0, &buf) == adler32_base(0xfff0fff0, &buf));
+    }
+
+    #[test]
+    fn test_slide_hash_opt_matches_base() {
+        let mut a: [u16; 20] = [
+            0, 1, 255, 256, 257, 1000, 32767, 32768, 32769, 40000, 50000, 65535,
+            12, 34, 56, 78, 32768, 65534, 0, 32769,
+        ];
+        let mut b: [u16; 20] = [
+            0, 1, 255, 256, 257, 1000, 32767, 32768, 32769, 40000, 50000, 65535,
+            12, 34, 56, 78, 32768, 65534, 0, 32769,
+        ];
+        slide_hash_base(&mut a, 32768);
+        slide_hash_opt(&mut b, 32768);
+        assert!(a[0] == b[0]);
+        assert!(a[7] == b[7]);
+        assert!(a[8] == b[8]);
+        assert!(a[11] == b[11]);
+        assert!(a[19] == b[19]);
+    }
+}

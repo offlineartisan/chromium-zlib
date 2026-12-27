@@ -1,0 +1,75 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Verified scalar baseline models for `chromium-zlib` (`adler32_z` and `slide_hash`),
+//! proved under Regime A (exact integer arithmetic, 0 LSB drift, 0 axioms).
+
+pub const ADLER_BASE: u32 = 65521;
+pub const ADLER_NMAX: usize = 5552;
+
+/// Scalar Adler-32 over a byte slice, modeling RFC 1950 and zlib's `NMAX = 5552`
+/// deferred modular reduction (`adler32.c`).
+pub fn adler32_base(adler: u32, buf: &[u8]) -> u32
+    ensures { result ≡ specs.adler32_spec adler buf.now }
+{
+    let mut s1: u32 = (adler & 0xffff) % ADLER_BASE;
+    let mut s2: u32 = (adler >> 16) % ADLER_BASE;
+    let n = buf.len();
+    let mut pos: usize = 0;
+
+    'chunks: while pos < n {
+        let rem = n - pos;
+        let chunk = if rem >= ADLER_NMAX { ADLER_NMAX } else { rem };
+        let mut i: usize = 0;
+        'inner: while i < chunk {
+            s1 += buf[pos + i] as u32;
+            s2 += s1;
+            i += 1;
+        }
+        s1 %= ADLER_BASE;
+        s2 %= ADLER_BASE;
+        pos += chunk;
+    }
+
+    s1 + (s2 << 16)
+}
+
+/// Scalar `slide_hash` saturating subtraction over a `u16` hash/prev table,
+/// modeling `deflate.c:slide_hash` (`m >= wsize ? m - wsize : 0`).
+pub fn slide_hash_base(table: &mut [u16], wsize: u16)
+    ensures { table.new ≡ specs.slide_list wsize table.old }
+{
+    let n = table.len();
+    let mut i: usize = 0;
+    'slide: while i < n {
+        let m = table[i];
+        table[i] = if m >= wsize { m - wsize } else { 0 };
+        i += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_adler32_base_vectors() {
+        let empty: [u8; 0] = [];
+        assert!(adler32_base(1, &empty) == 1);
+        let abc: [u8; 3] = [97, 98, 99];
+        // s1 = 1 + 97 + 98 + 99 = 295; s2 = 0 + 98 + 196 + 295 = 589
+        assert!(adler32_base(1, &abc) == (589 << 16) + 295);
+    }
+
+    #[test]
+    fn test_slide_hash_base_edges() {
+        let mut tbl: [u16; 6] = [0, 1, 255, 256, 257, 65535];
+        slide_hash_base(&mut tbl, 256);
+        assert!(tbl[0] == 0);
+        assert!(tbl[1] == 0);
+        assert!(tbl[2] == 0);
+        assert!(tbl[3] == 0);
+        assert!(tbl[4] == 1);
+        assert!(tbl[5] == 65279);
+    }
+}

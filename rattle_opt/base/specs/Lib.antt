@@ -1,0 +1,105 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, cond, drop, eqb, false, leb, length, ltb, max, min,
+    not, refl, take, true, ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.Bits use bit_laws
+from native.List use get_elem?, set
+from std.List use map
+from std.Path use ap, sym, ◌∙◌
+
+abbrev pub BASE : ℕ
+BASE = 65521
+
+abbrev pub NMAX : ℕ
+NMAX = 5552
+
+-- Exact unreduced Adler-32 sums over a list of bytes in ℕ.
+abbrev pub adler_s1_raw : ℕ → List ℕ → ℕ
+adler_s1_raw s1 [] = s1
+adler_s1_raw s1 (b ∷ rest) = adler_s1_raw (s1 + b) rest
+
+abbrev pub adler_s2_raw : ℕ → ℕ → List ℕ → ℕ
+adler_s2_raw _ s2 [] = s2
+adler_s2_raw s1 s2 (b ∷ rest) = adler_s2_raw (s1 + b) (s2 + (s1 + b)) rest
+
+-- Exact RFC 1950 Adler-32 specification (Regime A, 0 LSB drift).
+abbrev pub adler32_spec : ℕ → List ℕ → ℕ
+adler32_spec adler xs =
+    let s1 = adler % 65536 in
+    let s2 = (adler / 65536) % 65536 in
+    (adler_s1_raw s1 xs % BASE) + ((adler_s2_raw s1 s2 xs % BASE) * 65536)
+
+-- Exact saturating subtraction for deflate slide_hash.
+abbrev pub slide_elem : ℕ → ℕ → ℕ
+slide_elem w m = m - w
+
+abbrev pub slide_list : ℕ → List ℕ → List ℕ
+slide_list w = map (slide_elem w)
+
+-- Shared algebraic & list lemmas exported for base and opt proofs.
+pub take_all : {A : Type 0} (xs : List A) → take (length xs) xs ≡ xs
+take_all [] = refl
+take_all (x ∷ xs) = ap (λ t. x ∷ t) (take_all xs)
+
+pub take_set : {A : Type 0} (xs : List A) (i : ℕ) (v : A)
+    → i < length xs → take (suc i) (set xs i v) ≡ take i xs ++ [ v ]
+take_set [] _ _ h = absurd (omega only h)
+take_set (_ ∷ _) zero _ _ = refl
+take_set (x ∷ xs) (suc i) v h = ap (λ t. x ∷ t) (take_set xs i v (omega only h))
+
+pub drop_set : {A : Type 0} (xs : List A) (i : ℕ) (v : A)
+    → drop (suc i) (set xs i v) ≡ drop (suc i) xs
+drop_set [] _ _ = refl
+drop_set (_ ∷ _) zero _ = refl
+drop_set (_ ∷ xs) (suc i) v = drop_set xs i v
+
+pub drop_head_elem : {A : Type 0} (xs : List A) (i : ℕ)
+    → get_elem? (drop i xs) 0 ≡ get_elem? xs i
+drop_head_elem [] zero = refl
+drop_head_elem [] (suc _) = refl
+drop_head_elem (_ ∷ _) zero = refl
+drop_head_elem (_ ∷ xs) (suc i) = drop_head_elem xs i
+
+pub adler_s1_append : (s1 : ℕ) (xs ys : List ℕ)
+    → adler_s1_raw s1 (xs ++ ys) ≡ adler_s1_raw (adler_s1_raw s1 xs) ys
+adler_s1_append _ [] _ = refl
+adler_s1_append s1 (b ∷ xs) ys = adler_s1_append (s1 + b) xs ys
+
+pub adler_s2_append : (s1 s2 : ℕ) (xs ys : List ℕ)
+    → adler_s2_raw s1 s2 (xs ++ ys) ≡ adler_s2_raw (adler_s1_raw s1 xs) (adler_s2_raw s1 s2 xs) ys
+adler_s2_append _ _ [] _ = refl
+adler_s2_append s1 s2 (b ∷ xs) ys = adler_s2_append (s1 + b) (s2 + (s1 + b)) xs ys
+
+pub adler_s1_single : (s1 b : ℕ) → adler_s1_raw s1 [ b ] ≡ s1 + b
+adler_s1_single _ _ = refl
+
+pub adler_s2_single : (s1 s2 b : ℕ) → adler_s2_raw s1 s2 [ b ] ≡ s2 + (s1 + b)
+adler_s2_single _ _ _ = refl
+
+pub adler_s1_mod : (s1 : ℕ) (xs : List ℕ)
+    → adler_s1_raw (s1 % BASE) xs % BASE ≡ adler_s1_raw s1 xs % BASE
+adler_s1_mod s1 [] = grind
+adler_s1_mod s1 (b ∷ xs) =
+    let step : (s1 % BASE + b) % BASE ≡ (s1 + b) % BASE = grind in
+    sym (adler_s1_mod (s1 % BASE + b) xs)
+    ∙ ap (λ t. adler_s1_raw t xs % BASE) step
+    ∙ adler_s1_mod (s1 + b) xs
+
+pub adler_s2_mod : (s1 s2 : ℕ) (xs : List ℕ)
+    → adler_s2_raw (s1 % BASE) (s2 % BASE) xs % BASE ≡ adler_s2_raw s1 s2 xs % BASE
+adler_s2_mod s1 s2 [] = grind
+adler_s2_mod s1 s2 (b ∷ xs) =
+    let step1 : (s1 % BASE + b) % BASE ≡ (s1 + b) % BASE = grind in
+    let step2 : (s2 % BASE + (s1 % BASE + b)) % BASE ≡ (s2 + (s1 + b)) % BASE = grind in
+    sym (adler_s2_mod (s1 % BASE + b) (s2 % BASE + (s1 % BASE + b)) xs)
+    ∙ ap (λ t. adler_s2_raw t ((s2 % BASE + (s1 % BASE + b)) % BASE) xs % BASE) step1
+    ∙ ap (λ t. adler_s2_raw ((s1 + b) % BASE) t xs % BASE) step2
+    ∙ adler_s2_mod (s1 + b) (s2 + (s1 + b)) xs
+
+pub map_append : {A B : Type 0} (f : A → B) (xs ys : List A)
+    → map f (xs ++ ys) ≡ map f xs ++ map f ys
+map_append _ [] _ = refl
+map_append f (x ∷ xs) ys = ap (λ t. f x ∷ t) (map_append f xs ys)
+
+pub bit_and_ffff : (x : ℕ) → bit_and x 65535 ≡ x % 65536
+bit_and_ffff x = grind (bit_laws)

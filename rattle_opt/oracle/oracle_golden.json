@@ -1,0 +1,1563 @@
+{
+  "contract": "Regime A (Exact integer / 0 LSB drift)",
+  "adler32_cases": 256,
+  "adler32_digest_sha256": "8eac2de953c3864d3e944f7eeda12fa7d1d3ce06d04248477a5677287efd3d5a",
+  "adler32_unaligned_cases": 310,
+  "adler32_unaligned_sha256": "61c9990ca001788d2c546102d65c66ce3cfccaca27b313b7301d123df7cbe816",
+  "slide_hash_digest_sha256": "1f4472f5aede6838143a2aa02d32dee8fc5464c305c0b6e31a4ae2e1dedb486c",
+  "slide_hash_cases": [
+    {
+      "wsize": 256,
+      "hsize": 256,
+      "sha256": "f87ca8b1f54880bcb594c230ee33be189acfd895c1ccf1ee97568e63579835bb"
+    },
+    {
+      "wsize": 1024,
+      "hsize": 2048,
+      "sha256": "cf74f66fb7a82e59ca5f8bd8152c5e883a36cbda0baad21cb44822b6eeb02896"
+    },
+    {
+      "wsize": 32768,
+      "hsize": 32768,
+      "sha256": "c797df68095a9fb71665c1b5296eb3632600987101922210254332114b74b6c9"
+    }
+  ],
+  "adler32_samples": [
+    {
+      "pattern": "zero",
+      "len": 0,
+      "seed": "0x00000001",
+      "adler32": "0x00000001"
+    },
+    {
+      "pattern": "zero",
+      "len": 0,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "zero",
+      "len": 0,
+      "seed": "0xfff0fff0",
+      "adler32": "0xfff0fff0"
+    },
+    {
+      "pattern": "zero",
+      "len": 0,
+      "seed": "0x12345678",
+      "adler32": "0x12345678"
+    },
+    {
+      "pattern": "zero",
+      "len": 1,
+      "seed": "0x00000001",
+      "adler32": "0x00010001"
+    },
+    {
+      "pattern": "zero",
+      "len": 1,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "zero",
+      "len": 1,
+      "seed": "0xfff0fff0",
+      "adler32": "0xffeffff0"
+    },
+    {
+      "pattern": "zero",
+      "len": 1,
+      "seed": "0x12345678",
+      "adler32": "0x68ac5678"
+    },
+    {
+      "pattern": "zero",
+      "len": 15,
+      "seed": "0x00000001",
+      "adler32": "0x000f0001"
+    },
+    {
+      "pattern": "zero",
+      "len": 15,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "zero",
+      "len": 15,
+      "seed": "0xfff0fff0",
+      "adler32": "0xffe1fff0"
+    },
+    {
+      "pattern": "zero",
+      "len": 15,
+      "seed": "0x12345678",
+      "adler32": "0x23875678"
+    },
+    {
+      "pattern": "zero",
+      "len": 16,
+      "seed": "0x00000001",
+      "adler32": "0x00100001"
+    },
+    {
+      "pattern": "zero",
+      "len": 16,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "zero",
+      "len": 16,
+      "seed": "0xfff0fff0",
+      "adler32": "0xffe0fff0"
+    },
+    {
+      "pattern": "zero",
+      "len": 16,
+      "seed": "0x12345678",
+      "adler32": "0x79ff5678"
+    },
+    {
+      "pattern": "zero",
+      "len": 31,
+      "seed": "0x00000001",
+      "adler32": "0x001f0001"
+    },
+    {
+      "pattern": "zero",
+      "len": 31,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "zero",
+      "len": 31,
+      "seed": "0xfff0fff0",
+      "adler32": "0xffd1fff0"
+    },
+    {
+      "pattern": "zero",
+      "len": 31,
+      "seed": "0x12345678",
+      "adler32": "0x8b525678"
+    },
+    {
+      "pattern": "zero",
+      "len": 32,
+      "seed": "0x00000001",
+      "adler32": "0x00200001"
+    },
+    {
+      "pattern": "zero",
+      "len": 32,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "zero",
+      "len": 32,
+      "seed": "0xfff0fff0",
+      "adler32": "0xffd0fff0"
+    },
+    {
+      "pattern": "zero",
+      "len": 32,
+      "seed": "0x12345678",
+      "adler32": "0xe1ca5678"
+    },
+    {
+      "pattern": "zero",
+      "len": 63,
+      "seed": "0x00000001",
+      "adler32": "0x003f0001"
+    },
+    {
+      "pattern": "zero",
+      "len": 63,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "zero",
+      "len": 63,
+      "seed": "0xfff0fff0",
+      "adler32": "0xffb1fff0"
+    },
+    {
+      "pattern": "zero",
+      "len": 63,
+      "seed": "0x12345678",
+      "adler32": "0x5af75678"
+    },
+    {
+      "pattern": "zero",
+      "len": 64,
+      "seed": "0x00000001",
+      "adler32": "0x00400001"
+    },
+    {
+      "pattern": "zero",
+      "len": 64,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "zero",
+      "len": 64,
+      "seed": "0xfff0fff0",
+      "adler32": "0xffb0fff0"
+    },
+    {
+      "pattern": "zero",
+      "len": 64,
+      "seed": "0x12345678",
+      "adler32": "0xb16f5678"
+    },
+    {
+      "pattern": "zero",
+      "len": 127,
+      "seed": "0x00000001",
+      "adler32": "0x007f0001"
+    },
+    {
+      "pattern": "zero",
+      "len": 127,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "zero",
+      "len": 127,
+      "seed": "0xfff0fff0",
+      "adler32": "0xff71fff0"
+    },
+    {
+      "pattern": "zero",
+      "len": 127,
+      "seed": "0x12345678",
+      "adler32": "0xfa325678"
+    },
+    {
+      "pattern": "zero",
+      "len": 128,
+      "seed": "0x00000001",
+      "adler32": "0x00800001"
+    },
+    {
+      "pattern": "zero",
+      "len": 128,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "zero",
+      "len": 128,
+      "seed": "0xfff0fff0",
+      "adler32": "0xff70fff0"
+    },
+    {
+      "pattern": "zero",
+      "len": 128,
+      "seed": "0x12345678",
+      "adler32": "0x50b95678"
+    },
+    {
+      "pattern": "zero",
+      "len": 5551,
+      "seed": "0x00000001",
+      "adler32": "0x15af0001"
+    },
+    {
+      "pattern": "zero",
+      "len": 5551,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "zero",
+      "len": 5551,
+      "seed": "0xfff0fff0",
+      "adler32": "0xea41fff0"
+    },
+    {
+      "pattern": "zero",
+      "len": 5551,
+      "seed": "0x12345678",
+      "adler32": "0x74195678"
+    },
+    {
+      "pattern": "zero",
+      "len": 5552,
+      "seed": "0x00000001",
+      "adler32": "0x15b00001"
+    },
+    {
+      "pattern": "zero",
+      "len": 5552,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "zero",
+      "len": 5552,
+      "seed": "0xfff0fff0",
+      "adler32": "0xea40fff0"
+    },
+    {
+      "pattern": "zero",
+      "len": 5552,
+      "seed": "0x12345678",
+      "adler32": "0xca915678"
+    },
+    {
+      "pattern": "zero",
+      "len": 5553,
+      "seed": "0x00000001",
+      "adler32": "0x15b10001"
+    },
+    {
+      "pattern": "zero",
+      "len": 5553,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "zero",
+      "len": 5553,
+      "seed": "0xfff0fff0",
+      "adler32": "0xea3ffff0"
+    },
+    {
+      "pattern": "zero",
+      "len": 5553,
+      "seed": "0x12345678",
+      "adler32": "0x21185678"
+    },
+    {
+      "pattern": "zero",
+      "len": 5554,
+      "seed": "0x00000001",
+      "adler32": "0x15b20001"
+    },
+    {
+      "pattern": "zero",
+      "len": 5554,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "zero",
+      "len": 5554,
+      "seed": "0xfff0fff0",
+      "adler32": "0xea3efff0"
+    },
+    {
+      "pattern": "zero",
+      "len": 5554,
+      "seed": "0x12345678",
+      "adler32": "0x77905678"
+    },
+    {
+      "pattern": "zero",
+      "len": 11104,
+      "seed": "0x00000001",
+      "adler32": "0x2b600001"
+    },
+    {
+      "pattern": "zero",
+      "len": 11104,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "zero",
+      "len": 11104,
+      "seed": "0xfff0fff0",
+      "adler32": "0xd490fff0"
+    },
+    {
+      "pattern": "zero",
+      "len": 11104,
+      "seed": "0x12345678",
+      "adler32": "0x82fd5678"
+    },
+    {
+      "pattern": "zero",
+      "len": 65536,
+      "seed": "0x00000001",
+      "adler32": "0x000f0001"
+    },
+    {
+      "pattern": "zero",
+      "len": 65536,
+      "seed": "0xfff0fff0",
+      "adler32": "0xffe1fff0"
+    },
+    {
+      "pattern": "zero",
+      "len": 1048576,
+      "seed": "0x00000001",
+      "adler32": "0x00f00001"
+    },
+    {
+      "pattern": "zero",
+      "len": 1048576,
+      "seed": "0xfff0fff0",
+      "adler32": "0xff00fff0"
+    },
+    {
+      "pattern": "ff",
+      "len": 0,
+      "seed": "0x00000001",
+      "adler32": "0x00000001"
+    },
+    {
+      "pattern": "ff",
+      "len": 0,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "ff",
+      "len": 0,
+      "seed": "0xfff0fff0",
+      "adler32": "0xfff0fff0"
+    },
+    {
+      "pattern": "ff",
+      "len": 0,
+      "seed": "0x12345678",
+      "adler32": "0x12345678"
+    },
+    {
+      "pattern": "ff",
+      "len": 1,
+      "seed": "0x00000001",
+      "adler32": "0x01000100"
+    },
+    {
+      "pattern": "ff",
+      "len": 1,
+      "seed": "0x00000000",
+      "adler32": "0x00ff00ff"
+    },
+    {
+      "pattern": "ff",
+      "len": 1,
+      "seed": "0xfff0fff0",
+      "adler32": "0x00fd00fe"
+    },
+    {
+      "pattern": "ff",
+      "len": 1,
+      "seed": "0x12345678",
+      "adler32": "0x69ab5777"
+    },
+    {
+      "pattern": "ff",
+      "len": 15,
+      "seed": "0x00000001",
+      "adler32": "0x77970ef2"
+    },
+    {
+      "pattern": "ff",
+      "len": 15,
+      "seed": "0x00000000",
+      "adler32": "0x77880ef1"
+    },
+    {
+      "pattern": "ff",
+      "len": 15,
+      "seed": "0xfff0fff0",
+      "adler32": "0x77780ef0"
+    },
+    {
+      "pattern": "ff",
+      "len": 15,
+      "seed": "0x12345678",
+      "adler32": "0x9b0f6569"
+    },
+    {
+      "pattern": "ff",
+      "len": 16,
+      "seed": "0x00000001",
+      "adler32": "0x87880ff1"
+    },
+    {
+      "pattern": "ff",
+      "len": 16,
+      "seed": "0x00000000",
+      "adler32": "0x87780ff0"
+    },
+    {
+      "pattern": "ff",
+      "len": 16,
+      "seed": "0xfff0fff0",
+      "adler32": "0x87670fef"
+    },
+    {
+      "pattern": "ff",
+      "len": 16,
+      "seed": "0x12345678",
+      "adler32": "0x01866668"
+    },
+    {
+      "pattern": "ff",
+      "len": 31,
+      "seed": "0x00000001",
+      "adler32": "0xee3e1ee2"
+    },
+    {
+      "pattern": "ff",
+      "len": 31,
+      "seed": "0x00000000",
+      "adler32": "0xee1f1ee1"
+    },
+    {
+      "pattern": "ff",
+      "len": 31,
+      "seed": "0xfff0fff0",
+      "adler32": "0xedff1ee0"
+    },
+    {
+      "pattern": "ff",
+      "len": 31,
+      "seed": "0x12345678",
+      "adler32": "0x79807559"
+    },
+    {
+      "pattern": "ff",
+      "len": 32,
+      "seed": "0x00000001",
+      "adler32": "0x0e2e1fe1"
+    },
+    {
+      "pattern": "ff",
+      "len": 32,
+      "seed": "0x00000000",
+      "adler32": "0x0e0e1fe0"
+    },
+    {
+      "pattern": "ff",
+      "len": 32,
+      "seed": "0xfff0fff0",
+      "adler32": "0x0ded1fdf"
+    },
+    {
+      "pattern": "ff",
+      "len": 32,
+      "seed": "0x12345678",
+      "adler32": "0xefd87658"
+    },
+    {
+      "pattern": "ff",
+      "len": 63,
+      "seed": "0x00000001",
+      "adler32": "0xd8c83ec2"
+    },
+    {
+      "pattern": "ff",
+      "len": 63,
+      "seed": "0x00000000",
+      "adler32": "0xd8893ec1"
+    },
+    {
+      "pattern": "ff",
+      "len": 63,
+      "seed": "0xfff0fff0",
+      "adler32": "0xd8493ec0"
+    },
+    {
+      "pattern": "ff",
+      "len": 63,
+      "seed": "0x12345678",
+      "adler32": "0x338f9539"
+    },
+    {
+      "pattern": "ff",
+      "len": 64,
+      "seed": "0x00000001",
+      "adler32": "0x18983fc1"
+    },
+    {
+      "pattern": "ff",
+      "len": 64,
+      "seed": "0x00000000",
+      "adler32": "0x18583fc0"
+    },
+    {
+      "pattern": "ff",
+      "len": 64,
+      "seed": "0xfff0fff0",
+      "adler32": "0x18173fbf"
+    },
+    {
+      "pattern": "ff",
+      "len": 64,
+      "seed": "0x12345678",
+      "adler32": "0xc9c79638"
+    },
+    {
+      "pattern": "ff",
+      "len": 127,
+      "seed": "0x00000001",
+      "adler32": "0xa2907e82"
+    },
+    {
+      "pattern": "ff",
+      "len": 127,
+      "seed": "0x00000000",
+      "adler32": "0xa2117e81"
+    },
+    {
+      "pattern": "ff",
+      "len": 127,
+      "seed": "0xfff0fff0",
+      "adler32": "0xa1917e80"
+    },
+    {
+      "pattern": "ff",
+      "len": 127,
+      "seed": "0x12345678",
+      "adler32": "0x9c52d4f9"
+    },
+    {
+      "pattern": "ff",
+      "len": 128,
+      "seed": "0x00000001",
+      "adler32": "0x22207f81"
+    },
+    {
+      "pattern": "ff",
+      "len": 128,
+      "seed": "0x00000000",
+      "adler32": "0x21a07f80"
+    },
+    {
+      "pattern": "ff",
+      "len": 128,
+      "seed": "0xfff0fff0",
+      "adler32": "0x211f7f7f"
+    },
+    {
+      "pattern": "ff",
+      "len": 128,
+      "seed": "0x12345678",
+      "adler32": "0x7259d5f8"
+    },
+    {
+      "pattern": "ff",
+      "len": 5551,
+      "seed": "0x00000001",
+      "adler32": "0x56039a8d"
+    },
+    {
+      "pattern": "ff",
+      "len": 5551,
+      "seed": "0x00000000",
+      "adler32": "0x40549a8c"
+    },
+    {
+      "pattern": "ff",
+      "len": 5551,
+      "seed": "0xfff0fff0",
+      "adler32": "0x2aa49a8b"
+    },
+    {
+      "pattern": "ff",
+      "len": 5551,
+      "seed": "0x12345678",
+      "adler32": "0xb46df104"
+    },
+    {
+      "pattern": "ff",
+      "len": 5552,
+      "seed": "0x00000001",
+      "adler32": "0xf18f9b8c"
+    },
+    {
+      "pattern": "ff",
+      "len": 5552,
+      "seed": "0x00000000",
+      "adler32": "0xdbdf9b8b"
+    },
+    {
+      "pattern": "ff",
+      "len": 5552,
+      "seed": "0xfff0fff0",
+      "adler32": "0xc62e9b8a"
+    },
+    {
+      "pattern": "ff",
+      "len": 5552,
+      "seed": "0x12345678",
+      "adler32": "0xa67ff203"
+    },
+    {
+      "pattern": "ff",
+      "len": 5553,
+      "seed": "0x00000001",
+      "adler32": "0x8e299c8b"
+    },
+    {
+      "pattern": "ff",
+      "len": 5553,
+      "seed": "0x00000000",
+      "adler32": "0x78789c8a"
+    },
+    {
+      "pattern": "ff",
+      "len": 5553,
+      "seed": "0xfff0fff0",
+      "adler32": "0x62c69c89"
+    },
+    {
+      "pattern": "ff",
+      "len": 5553,
+      "seed": "0x12345678",
+      "adler32": "0x9990f302"
+    },
+    {
+      "pattern": "ff",
+      "len": 5554,
+      "seed": "0x00000001",
+      "adler32": "0x2bc29d8a"
+    },
+    {
+      "pattern": "ff",
+      "len": 5554,
+      "seed": "0x00000000",
+      "adler32": "0x16109d89"
+    },
+    {
+      "pattern": "ff",
+      "len": 5554,
+      "seed": "0xfff0fff0",
+      "adler32": "0x005d9d88"
+    },
+    {
+      "pattern": "ff",
+      "len": 5554,
+      "seed": "0x12345678",
+      "adler32": "0x8da0f401"
+    },
+    {
+      "pattern": "ff",
+      "len": 11104,
+      "seed": "0x00000001",
+      "adler32": "0xff6f3726"
+    },
+    {
+      "pattern": "ff",
+      "len": 11104,
+      "seed": "0x00000000",
+      "adler32": "0xd40f3725"
+    },
+    {
+      "pattern": "ff",
+      "len": 11104,
+      "seed": "0xfff0fff0",
+      "adler32": "0xa8ae3724"
+    },
+    {
+      "pattern": "ff",
+      "len": 11104,
+      "seed": "0x12345678",
+      "adler32": "0x571b8d9d"
+    },
+    {
+      "pattern": "ff",
+      "len": 65536,
+      "seed": "0x00000001",
+      "adler32": "0x77970ef2"
+    },
+    {
+      "pattern": "ff",
+      "len": 65536,
+      "seed": "0xfff0fff0",
+      "adler32": "0x77780ef0"
+    },
+    {
+      "pattern": "ff",
+      "len": 1048576,
+      "seed": "0x00000001",
+      "adler32": "0x8e88ef11"
+    },
+    {
+      "pattern": "ff",
+      "len": 1048576,
+      "seed": "0xfff0fff0",
+      "adler32": "0x8ca7ef0f"
+    },
+    {
+      "pattern": "prng",
+      "len": 0,
+      "seed": "0x00000001",
+      "adler32": "0x00000001"
+    },
+    {
+      "pattern": "prng",
+      "len": 0,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "prng",
+      "len": 0,
+      "seed": "0xfff0fff0",
+      "adler32": "0xfff0fff0"
+    },
+    {
+      "pattern": "prng",
+      "len": 0,
+      "seed": "0x12345678",
+      "adler32": "0x12345678"
+    },
+    {
+      "pattern": "prng",
+      "len": 1,
+      "seed": "0x00000001",
+      "adler32": "0x00a600a6"
+    },
+    {
+      "pattern": "prng",
+      "len": 1,
+      "seed": "0x00000000",
+      "adler32": "0x00a500a5"
+    },
+    {
+      "pattern": "prng",
+      "len": 1,
+      "seed": "0xfff0fff0",
+      "adler32": "0x00a300a4"
+    },
+    {
+      "pattern": "prng",
+      "len": 1,
+      "seed": "0x12345678",
+      "adler32": "0x6951571d"
+    },
+    {
+      "pattern": "prng",
+      "len": 15,
+      "seed": "0x00000001",
+      "adler32": "0x3f5e07e3"
+    },
+    {
+      "pattern": "prng",
+      "len": 15,
+      "seed": "0x00000000",
+      "adler32": "0x3f4f07e2"
+    },
+    {
+      "pattern": "prng",
+      "len": 15,
+      "seed": "0xfff0fff0",
+      "adler32": "0x3f3f07e1"
+    },
+    {
+      "pattern": "prng",
+      "len": 15,
+      "seed": "0x12345678",
+      "adler32": "0x62d65e5a"
+    },
+    {
+      "pattern": "prng",
+      "len": 16,
+      "seed": "0x00000001",
+      "adler32": "0x47aa084c"
+    },
+    {
+      "pattern": "prng",
+      "len": 16,
+      "seed": "0x00000000",
+      "adler32": "0x479a084b"
+    },
+    {
+      "pattern": "prng",
+      "len": 16,
+      "seed": "0xfff0fff0",
+      "adler32": "0x4789084a"
+    },
+    {
+      "pattern": "prng",
+      "len": 16,
+      "seed": "0x12345678",
+      "adler32": "0xc1995ec3"
+    },
+    {
+      "pattern": "prng",
+      "len": 31,
+      "seed": "0x00000001",
+      "adler32": "0x03b31083"
+    },
+    {
+      "pattern": "prng",
+      "len": 31,
+      "seed": "0x00000000",
+      "adler32": "0x03941082"
+    },
+    {
+      "pattern": "prng",
+      "len": 31,
+      "seed": "0xfff0fff0",
+      "adler32": "0x03741081"
+    },
+    {
+      "pattern": "prng",
+      "len": 31,
+      "seed": "0x12345678",
+      "adler32": "0x8ee666fa"
+    },
+    {
+      "pattern": "prng",
+      "len": 32,
+      "seed": "0x00000001",
+      "adler32": "0x14e2112f"
+    },
+    {
+      "pattern": "prng",
+      "len": 32,
+      "seed": "0x00000000",
+      "adler32": "0x14c2112e"
+    },
+    {
+      "pattern": "prng",
+      "len": 32,
+      "seed": "0xfff0fff0",
+      "adler32": "0x14a1112d"
+    },
+    {
+      "pattern": "prng",
+      "len": 32,
+      "seed": "0x12345678",
+      "adler32": "0xf68c67a6"
+    },
+    {
+      "pattern": "prng",
+      "len": 63,
+      "seed": "0x00000001",
+      "adler32": "0x047d1f84"
+    },
+    {
+      "pattern": "prng",
+      "len": 63,
+      "seed": "0x00000000",
+      "adler32": "0x043e1f83"
+    },
+    {
+      "pattern": "prng",
+      "len": 63,
+      "seed": "0xfff0fff0",
+      "adler32": "0x03fe1f82"
+    },
+    {
+      "pattern": "prng",
+      "len": 63,
+      "seed": "0x12345678",
+      "adler32": "0x5f3575fb"
+    },
+    {
+      "pattern": "prng",
+      "len": 64,
+      "seed": "0x00000001",
+      "adler32": "0x2488200b"
+    },
+    {
+      "pattern": "prng",
+      "len": 64,
+      "seed": "0x00000000",
+      "adler32": "0x2448200a"
+    },
+    {
+      "pattern": "prng",
+      "len": 64,
+      "seed": "0xfff0fff0",
+      "adler32": "0x24072009"
+    },
+    {
+      "pattern": "prng",
+      "len": 64,
+      "seed": "0x12345678",
+      "adler32": "0xd5b77682"
+    },
+    {
+      "pattern": "prng",
+      "len": 127,
+      "seed": "0x00000001",
+      "adler32": "0x5f273d05"
+    },
+    {
+      "pattern": "prng",
+      "len": 127,
+      "seed": "0x00000000",
+      "adler32": "0x5ea83d04"
+    },
+    {
+      "pattern": "prng",
+      "len": 127,
+      "seed": "0xfff0fff0",
+      "adler32": "0x5e283d03"
+    },
+    {
+      "pattern": "prng",
+      "len": 127,
+      "seed": "0x12345678",
+      "adler32": "0x58e9937c"
+    },
+    {
+      "pattern": "prng",
+      "len": 128,
+      "seed": "0x00000001",
+      "adler32": "0x9c4a3d23"
+    },
+    {
+      "pattern": "prng",
+      "len": 128,
+      "seed": "0x00000000",
+      "adler32": "0x9bca3d22"
+    },
+    {
+      "pattern": "prng",
+      "len": 128,
+      "seed": "0xfff0fff0",
+      "adler32": "0x9b493d21"
+    },
+    {
+      "pattern": "prng",
+      "len": 128,
+      "seed": "0x12345678",
+      "adler32": "0xec83939a"
+    },
+    {
+      "pattern": "prng",
+      "len": 5551,
+      "seed": "0x00000001",
+      "adler32": "0x8af7cd2e"
+    },
+    {
+      "pattern": "prng",
+      "len": 5551,
+      "seed": "0x00000000",
+      "adler32": "0x7548cd2d"
+    },
+    {
+      "pattern": "prng",
+      "len": 5551,
+      "seed": "0xfff0fff0",
+      "adler32": "0x5f98cd2c"
+    },
+    {
+      "pattern": "prng",
+      "len": 5551,
+      "seed": "0x12345678",
+      "adler32": "0xe96123b4"
+    },
+    {
+      "pattern": "prng",
+      "len": 5552,
+      "seed": "0x00000001",
+      "adler32": "0x587ccd76"
+    },
+    {
+      "pattern": "prng",
+      "len": 5552,
+      "seed": "0x00000000",
+      "adler32": "0x42cccd75"
+    },
+    {
+      "pattern": "prng",
+      "len": 5552,
+      "seed": "0xfff0fff0",
+      "adler32": "0x2d1bcd74"
+    },
+    {
+      "pattern": "prng",
+      "len": 5552,
+      "seed": "0x12345678",
+      "adler32": "0x0d6c23fc"
+    },
+    {
+      "pattern": "prng",
+      "len": 5553,
+      "seed": "0x00000001",
+      "adler32": "0x2687cdfc"
+    },
+    {
+      "pattern": "prng",
+      "len": 5553,
+      "seed": "0x00000000",
+      "adler32": "0x10d6cdfb"
+    },
+    {
+      "pattern": "prng",
+      "len": 5553,
+      "seed": "0xfff0fff0",
+      "adler32": "0xfb15cdfa"
+    },
+    {
+      "pattern": "prng",
+      "len": 5553,
+      "seed": "0x12345678",
+      "adler32": "0x31ee2482"
+    },
+    {
+      "pattern": "prng",
+      "len": 5554,
+      "seed": "0x00000001",
+      "adler32": "0xf580cef9"
+    },
+    {
+      "pattern": "prng",
+      "len": 5554,
+      "seed": "0x00000000",
+      "adler32": "0xdfcecef8"
+    },
+    {
+      "pattern": "prng",
+      "len": 5554,
+      "seed": "0xfff0fff0",
+      "adler32": "0xca1bcef7"
+    },
+    {
+      "pattern": "prng",
+      "len": 5554,
+      "seed": "0x12345678",
+      "adler32": "0x576d257f"
+    },
+    {
+      "pattern": "prng",
+      "len": 11104,
+      "seed": "0x00000001",
+      "adler32": "0xca52ab80"
+    },
+    {
+      "pattern": "prng",
+      "len": 11104,
+      "seed": "0x00000000",
+      "adler32": "0x9ef2ab7f"
+    },
+    {
+      "pattern": "prng",
+      "len": 11104,
+      "seed": "0xfff0fff0",
+      "adler32": "0x7391ab7e"
+    },
+    {
+      "pattern": "prng",
+      "len": 11104,
+      "seed": "0x12345678",
+      "adler32": "0x21fe0206"
+    },
+    {
+      "pattern": "prng",
+      "len": 65536,
+      "seed": "0x00000001",
+      "adler32": "0x0ea9a017"
+    },
+    {
+      "pattern": "prng",
+      "len": 65536,
+      "seed": "0xfff0fff0",
+      "adler32": "0x0e8aa015"
+    },
+    {
+      "pattern": "prng",
+      "len": 1048576,
+      "seed": "0x00000001",
+      "adler32": "0x93b97e6c"
+    },
+    {
+      "pattern": "prng",
+      "len": 1048576,
+      "seed": "0xfff0fff0",
+      "adler32": "0x91d87e6a"
+    },
+    {
+      "pattern": "ramp",
+      "len": 0,
+      "seed": "0x00000001",
+      "adler32": "0x00000001"
+    },
+    {
+      "pattern": "ramp",
+      "len": 0,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "ramp",
+      "len": 0,
+      "seed": "0xfff0fff0",
+      "adler32": "0xfff0fff0"
+    },
+    {
+      "pattern": "ramp",
+      "len": 0,
+      "seed": "0x12345678",
+      "adler32": "0x12345678"
+    },
+    {
+      "pattern": "ramp",
+      "len": 1,
+      "seed": "0x00000001",
+      "adler32": "0x00010001"
+    },
+    {
+      "pattern": "ramp",
+      "len": 1,
+      "seed": "0x00000000",
+      "adler32": "0x00000000"
+    },
+    {
+      "pattern": "ramp",
+      "len": 1,
+      "seed": "0xfff0fff0",
+      "adler32": "0xffeffff0"
+    },
+    {
+      "pattern": "ramp",
+      "len": 1,
+      "seed": "0x12345678",
+      "adler32": "0x68ac5678"
+    },
+    {
+      "pattern": "ramp",
+      "len": 15,
+      "seed": "0x00000001",
+      "adler32": "0x023f006a"
+    },
+    {
+      "pattern": "ramp",
+      "len": 15,
+      "seed": "0x00000000",
+      "adler32": "0x02300069"
+    },
+    {
+      "pattern": "ramp",
+      "len": 15,
+      "seed": "0xfff0fff0",
+      "adler32": "0x02200068"
+    },
+    {
+      "pattern": "ramp",
+      "len": 15,
+      "seed": "0x12345678",
+      "adler32": "0x25b756e1"
+    },
+    {
+      "pattern": "ramp",
+      "len": 16,
+      "seed": "0x00000001",
+      "adler32": "0x02b80079"
+    },
+    {
+      "pattern": "ramp",
+      "len": 16,
+      "seed": "0x00000000",
+      "adler32": "0x02a80078"
+    },
+    {
+      "pattern": "ramp",
+      "len": 16,
+      "seed": "0xfff0fff0",
+      "adler32": "0x02970077"
+    },
+    {
+      "pattern": "ramp",
+      "len": 16,
+      "seed": "0x12345678",
+      "adler32": "0x7ca756f0"
+    },
+    {
+      "pattern": "ramp",
+      "len": 31,
+      "seed": "0x00000001",
+      "adler32": "0x137f01d2"
+    },
+    {
+      "pattern": "ramp",
+      "len": 31,
+      "seed": "0x00000000",
+      "adler32": "0x136001d1"
+    },
+    {
+      "pattern": "ramp",
+      "len": 31,
+      "seed": "0xfff0fff0",
+      "adler32": "0x134001d0"
+    },
+    {
+      "pattern": "ramp",
+      "len": 31,
+      "seed": "0x12345678",
+      "adler32": "0x9eb25849"
+    },
+    {
+      "pattern": "ramp",
+      "len": 32,
+      "seed": "0x00000001",
+      "adler32": "0x157001f1"
+    },
+    {
+      "pattern": "ramp",
+      "len": 32,
+      "seed": "0x00000000",
+      "adler32": "0x155001f0"
+    },
+    {
+      "pattern": "ramp",
+      "len": 32,
+      "seed": "0xfff0fff0",
+      "adler32": "0x152f01ef"
+    },
+    {
+      "pattern": "ramp",
+      "len": 32,
+      "seed": "0x12345678",
+      "adler32": "0xf71a5868"
+    },
+    {
+      "pattern": "ramp",
+      "len": 63,
+      "seed": "0x00000001",
+      "adler32": "0xa2ff07a2"
+    },
+    {
+      "pattern": "ramp",
+      "len": 63,
+      "seed": "0x00000000",
+      "adler32": "0xa2c007a1"
+    },
+    {
+      "pattern": "ramp",
+      "len": 63,
+      "seed": "0xfff0fff0",
+      "adler32": "0xa28007a0"
+    },
+    {
+      "pattern": "ramp",
+      "len": 63,
+      "seed": "0x12345678",
+      "adler32": "0xfdb75e19"
+    },
+    {
+      "pattern": "ramp",
+      "len": 64,
+      "seed": "0x00000001",
+      "adler32": "0xaae007e1"
+    },
+    {
+      "pattern": "ramp",
+      "len": 64,
+      "seed": "0x00000000",
+      "adler32": "0xaaa007e0"
+    },
+    {
+      "pattern": "ramp",
+      "len": 64,
+      "seed": "0xfff0fff0",
+      "adler32": "0xaa5f07df"
+    },
+    {
+      "pattern": "ramp",
+      "len": 64,
+      "seed": "0x12345678",
+      "adler32": "0x5c1e5e58"
+    },
+    {
+      "pattern": "ramp",
+      "len": 127,
+      "seed": "0x00000001",
+      "adler32": "0x364a1f42"
+    },
+    {
+      "pattern": "ramp",
+      "len": 127,
+      "seed": "0x00000000",
+      "adler32": "0x35cb1f41"
+    },
+    {
+      "pattern": "ramp",
+      "len": 127,
+      "seed": "0xfff0fff0",
+      "adler32": "0x354b1f40"
+    },
+    {
+      "pattern": "ramp",
+      "len": 127,
+      "seed": "0x12345678",
+      "adler32": "0x300c75b9"
+    },
+    {
+      "pattern": "ramp",
+      "len": 128,
+      "seed": "0x00000001",
+      "adler32": "0x560b1fc1"
+    },
+    {
+      "pattern": "ramp",
+      "len": 128,
+      "seed": "0x00000000",
+      "adler32": "0x558b1fc0"
+    },
+    {
+      "pattern": "ramp",
+      "len": 128,
+      "seed": "0xfff0fff0",
+      "adler32": "0x550a1fbf"
+    },
+    {
+      "pattern": "ramp",
+      "len": 128,
+      "seed": "0x12345678",
+      "adler32": "0xa6447638"
+    },
+    {
+      "pattern": "ramp",
+      "len": 5551,
+      "seed": "0x00000001",
+      "adler32": "0xc77eb190"
+    },
+    {
+      "pattern": "ramp",
+      "len": 5551,
+      "seed": "0x00000000",
+      "adler32": "0xb1cfb18f"
+    },
+    {
+      "pattern": "ramp",
+      "len": 5551,
+      "seed": "0xfff0fff0",
+      "adler32": "0x9c1fb18e"
+    },
+    {
+      "pattern": "ramp",
+      "len": 5551,
+      "seed": "0x12345678",
+      "adler32": "0x25f70816"
+    },
+    {
+      "pattern": "ramp",
+      "len": 5552,
+      "seed": "0x00000001",
+      "adler32": "0x79ccb23f"
+    },
+    {
+      "pattern": "ramp",
+      "len": 5552,
+      "seed": "0x00000000",
+      "adler32": "0x641cb23e"
+    },
+    {
+      "pattern": "ramp",
+      "len": 5552,
+      "seed": "0xfff0fff0",
+      "adler32": "0x4e6bb23d"
+    },
+    {
+      "pattern": "ramp",
+      "len": 5552,
+      "seed": "0x12345678",
+      "adler32": "0x2ebc08c5"
+    },
+    {
+      "pattern": "ramp",
+      "len": 5553,
+      "seed": "0x00000001",
+      "adler32": "0x2ccab2ef"
+    },
+    {
+      "pattern": "ramp",
+      "len": 5553,
+      "seed": "0x00000000",
+      "adler32": "0x1719b2ee"
+    },
+    {
+      "pattern": "ramp",
+      "len": 5553,
+      "seed": "0xfff0fff0",
+      "adler32": "0x0167b2ed"
+    },
+    {
+      "pattern": "ramp",
+      "len": 5553,
+      "seed": "0x12345678",
+      "adler32": "0x38310975"
+    },
+    {
+      "pattern": "ramp",
+      "len": 5554,
+      "seed": "0x00000001",
+      "adler32": "0xe06ab3a0"
+    },
+    {
+      "pattern": "ramp",
+      "len": 5554,
+      "seed": "0x00000000",
+      "adler32": "0xcab8b39f"
+    },
+    {
+      "pattern": "ramp",
+      "len": 5554,
+      "seed": "0xfff0fff0",
+      "adler32": "0xb505b39e"
+    },
+    {
+      "pattern": "ramp",
+      "len": 5554,
+      "seed": "0x12345678",
+      "adler32": "0x42570a26"
+    },
+    {
+      "pattern": "ramp",
+      "len": 11104,
+      "seed": "0x00000001",
+      "adler32": "0xbe847d8c"
+    },
+    {
+      "pattern": "ramp",
+      "len": 11104,
+      "seed": "0x00000000",
+      "adler32": "0x93247d8b"
+    },
+    {
+      "pattern": "ramp",
+      "len": 11104,
+      "seed": "0xfff0fff0",
+      "adler32": "0x67c37d8a"
+    },
+    {
+      "pattern": "ramp",
+      "len": 11104,
+      "seed": "0x12345678",
+      "adler32": "0x1630d403"
+    },
+    {
+      "pattern": "ramp",
+      "len": 65536,
+      "seed": "0x00000001",
+      "adler32": "0xbbba8772"
+    },
+    {
+      "pattern": "ramp",
+      "len": 65536,
+      "seed": "0xfff0fff0",
+      "adler32": "0xbb9b8770"
+    },
+    {
+      "pattern": "ramp",
+      "len": 1048576,
+      "seed": "0x00000001",
+      "adler32": "0x46a47789"
+    },
+    {
+      "pattern": "ramp",
+      "len": 1048576,
+      "seed": "0xfff0fff0",
+      "adler32": "0x44c37787"
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], bit_and, cond, drop, eqb, false, leb, length, ltb, max, min, not, refl, take, true,
+    ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.chromium_zlib_base.crate.given use adler32_base-given, slide_hash_base-given
+from Rattle.chromium_zlib_base.specs use BASE, adler_s1_raw, adler_s2_raw, slide_list
+
+abbrev pub adler32_base {𝓁} : adler32_base-given {𝓁, _}
+adler32_base = record {
+  chunks = λ now.
+    (now.pos ≤ length now.buf.now)
+    × (now.s1 < BASE)
+    × (now.s2 < BASE)
+    × (now.s1 ≡ adler_s1_raw (now.adler % 65536) (take now.pos now.buf.now) % BASE)
+    × (now.s2 ≡ adler_s2_raw (now.adler % 65536) ((now.adler / 65536) % 65536) (take now.pos now.buf.now) % BASE);
+  chunks-measure = λ now. length now.buf - now.pos;
+  inner = λ now.
+    (now.i ≤ now.chunk)
+    × (now.s1 ≤ (BASE - 1) + 255 * now.i)
+    × (2 * now.s2 ≤ 2 * (BASE - 1) * (now.i + 1) + 255 * now.i * (now.i + 1))
+    × (now.s1 % BASE ≡ adler_s1_raw (now.adler % 65536) (take (now.pos + now.i) now.buf.now) % BASE)
+    × (now.s2 % BASE ≡ adler_s2_raw (now.adler % 65536) ((now.adler / 65536) % 65536) (take (now.pos + now.i) now.buf.now) % BASE);
+  inner-measure = λ now. now.chunk - now.i;
+}
+
+abbrev pub slide_hash_base {𝓁} : slide_hash_base-given {𝓁, _}
+slide_hash_base = record {
+  slide = λ now.
+    (now.i ≤ length now.args.table.old)
+    × (length now.table.old ≡ length now.args.table.old)
+    × (take now.i now.table.old ≡ slide_list now.wsize (take now.i now.args.table.old))
+    × (drop now.i now.table.old ≡ drop now.i now.args.table.old);
+  slide-measure = λ now. length now.args.table - now.i;
+}

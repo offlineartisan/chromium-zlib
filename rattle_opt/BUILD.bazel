@@ -1,0 +1,32 @@
+load("@rattle//bazel:rules.bzl", "rattle_exports", "rattle_join", "rattle_library")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+
+rattle_library(
+    name = "chromium_zlib_bridge",
+    deps = [
+        "//base:chromium_zlib_base",
+        "//opt:chromium_zlib_opt",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_exports(
+    name = "exports",
+    crate = ":chromium_zlib_bridge",
+)
+
+cc_binary(
+    name = "image",
+    linkshared = True,
+    linkopts = ["-fuse-ld=bfd"],
+    tags = ["manual"],
+    deps = [":exports"],
+)
+
+rattle_join(
+    name = "libchromium_zlib_rattle.so",
+    crate = ":chromium_zlib_bridge",
+    image = ":image",
+    o3 = True,
+    whole_program = True,
+)

@@ -1,0 +1,63 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], bit_and, cond, drop, eqb, false, leb, length, ltb, max, min, not, refl, take, true,
+    ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.chromium_zlib_base.specs use BASE, adler_s1_raw, adler_s2_raw, slide_list
+from Rattle.chromium_zlib_opt.crate.given use adler32_opt-given, slide_hash_opt-given
+from Rattle.chromium_zlib_opt.specs use bounded8, bounded8_2x, sum8, wsum8
+
+abbrev pub adler32_opt {𝓁} : adler32_opt-given {𝓁, _}
+adler32_opt = record {
+  batches = λ now.
+    (now.pos ≤ length now.buf.now)
+    × (now.s1 < BASE)
+    × (now.s2 < BASE)
+    × (now.s1 ≡ adler_s1_raw (now.adler % 65536) (take now.pos now.buf.now) % BASE)
+    × (now.s2 ≡ adler_s2_raw (now.adler % 65536) ((now.adler / 65536) % 65536) (take now.pos now.buf.now) % BASE);
+  batches-measure = λ now. length now.buf - now.pos;
+  inner = λ now.
+    (now.k ≤ now.batch)
+    × bounded8 (255 * now.k) now.c0
+    × bounded8 (255 * now.k) now.c1
+    × bounded8 (255 * now.k) now.c2
+    × bounded8 (255 * now.k) now.c3
+    × bounded8_2x (255 * now.k * now.k) now.p0
+    × bounded8_2x (255 * now.k * now.k) now.p1
+    × bounded8_2x (255 * now.k * now.k) now.p2
+    × bounded8_2x (255 * now.k * now.k) now.p3
+    × (adler_s1_raw now.s1 (take (32 * now.k) (drop now.pos now.buf.now))
+       ≡ now.s1 + sum8 now.c0 + sum8 now.c1 + sum8 now.c2 + sum8 now.c3)
+    × (adler_s2_raw now.s1 now.s2 (take (32 * now.k) (drop now.pos now.buf.now))
+       ≡ now.s2
+         + 32 * now.k * now.s1
+         + 32 * (sum8 now.p0 + sum8 now.p1 + sum8 now.p2 + sum8 now.p3)
+         + wsum8 32 now.c0 + wsum8 24 now.c1 + wsum8 16 now.c2 + wsum8 8 now.c3);
+  inner-measure = λ now. now.batch - now.k;
+  tail = λ now.
+    (now.pos-initial ≤ now.pos)
+    × (now.pos ≤ length now.buf.now)
+    × (now.s1 ≤ (BASE - 1) + 255 * (now.pos - now.pos-initial))
+    × (now.s2 ≤ (BASE - 1) + (now.pos - now.pos-initial) * ((BASE - 1) + 255 * 32))
+    × (now.s1 % BASE ≡ adler_s1_raw (now.adler % 65536) (take now.pos now.buf.now) % BASE)
+    × (now.s2 % BASE ≡ adler_s2_raw (now.adler % 65536) ((now.adler / 65536) % 65536) (take now.pos now.buf.now) % BASE);
+  tail-measure = λ now. length now.buf - now.pos;
+}
+
+abbrev pub slide_hash_opt {𝓁} : slide_hash_opt-given {𝓁, _}
+slide_hash_opt = record {
+  simd = λ now.
+    (now.pos ≤ length now.args.table.old)
+    × (length now.table.old ≡ length now.args.table.old)
+    × (take now.pos now.table.old ≡ slide_list now.wsize (take now.pos now.args.table.old))
+    × (drop now.pos now.table.old ≡ drop now.pos now.args.table.old);
+  simd-measure = λ now. length now.args.table - now.pos;
+  tail = λ now.
+    (now.pos ≤ length now.args.table.old)
+    × (length now.table.old ≡ length now.args.table.old)
+    × (take now.pos now.table.old ≡ slide_list now.wsize (take now.pos now.args.table.old))
+    × (drop now.pos now.table.old ≡ drop now.pos now.args.table.old);
+  tail-measure = λ now. length now.args.table - now.pos;
+}

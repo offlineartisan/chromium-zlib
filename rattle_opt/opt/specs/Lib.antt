@@ -1,0 +1,35 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], bit_and, cond, drop, eqb, false, leb, length, ltb, max, min, not, refl, take, true,
+    ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+
+-- Exact sum of 8 lanes of a u32x8 vector (in ℕ).
+abbrev pub sum8 : List ℕ → ℕ
+sum8 v =
+    get_or v 0 0 + get_or v 1 0 + get_or v 2 0 + get_or v 3 0
+    + get_or v 4 0 + get_or v 5 0 + get_or v 6 0 + get_or v 7 0
+
+-- Exact weighted sum of 8 lanes with descending weights [w, w-1, ..., w-7].
+abbrev pub wsum8 : ℕ → List ℕ → ℕ
+wsum8 w v =
+    w * get_or v 0 0 + (w - 1) * get_or v 1 0 + (w - 2) * get_or v 2 0 + (w - 3) * get_or v 3 0
+    + (w - 4) * get_or v 4 0 + (w - 5) * get_or v 5 0 + (w - 6) * get_or v 6 0 + (w - 7) * get_or v 7 0
+
+-- Lane-wise bound for an 8-lane vector.
+abbrev pub bounded8 : ℕ → List ℕ → Type 0
+bounded8 lim v =
+    (length v ≡ 8)
+    × (get_or v 0 0 ≤ lim) × (get_or v 1 0 ≤ lim)
+    × (get_or v 2 0 ≤ lim) × (get_or v 3 0 ≤ lim)
+    × (get_or v 4 0 ≤ lim) × (get_or v 5 0 ≤ lim)
+    × (get_or v 6 0 ≤ lim) × (get_or v 7 0 ≤ lim)
+
+-- Double-bounded lane-wise invariant for prefix sums (avoids division by 2).
+abbrev pub bounded8_2x : ℕ → List ℕ → Type 0
+bounded8_2x lim2 v =
+    (length v ≡ 8)
+    × (2 * get_or v 0 0 ≤ lim2) × (2 * get_or v 1 0 ≤ lim2)
+    × (2 * get_or v 2 0 ≤ lim2) × (2 * get_or v 3 0 ≤ lim2)
+    × (2 * get_or v 4 0 ≤ lim2) × (2 * get_or v 5 0 ≤ lim2)
+    × (2 * get_or v 6 0 ≤ lim2) × (2 * get_or v 7 0 ≤ lim2)

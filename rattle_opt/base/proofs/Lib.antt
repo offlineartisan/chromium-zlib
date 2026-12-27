@@ -1,0 +1,125 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, cond, drop, eqb, false, inl, inr, leb, length, ltb,
+    max, min, not, refl, take, true, ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    take_next
+from native.List use elements, get_elem?, get_or, length-take, lengths, set
+from std.List use append-nil, append_assoc, map
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.chromium_zlib_base.crate.needs use
+    adler32_base-chunks-init-goal, adler32_base-inner-preserved-goal, adler32_base-returns-goal,
+    slide_hash_base-slide-preserved-goal
+from Rattle.chromium_zlib_base.specs use
+    BASE, adler_s1_append, adler_s1_mod, adler_s1_raw, adler_s1_single, adler_s2_append,
+    adler_s2_mod, adler_s2_raw, adler_s2_single, bit_and_ffff, drop_head_elem, drop_set, map_append,
+    slide_elem, slide_list, take_all, take_set
+
+pub ruleset default_tactic = (
+    with_elements,
+    with_lists,
+    append-nil,
+    append_assoc,
+    take_all,
+    adler_s1_append,
+    adler_s2_append,
+    adler_s1_single,
+    adler_s2_single,
+    adler_s1_mod,
+    adler_s2_mod,
+    map_append,
+    bit_and_ffff
+)
+
+pub adler32_base-chunks-init {𝓁} : adler32_base-chunks-init-goal {𝓁}
+adler32_base-chunks-init known =
+    let h_and : bit_and known.args.adler 65535 ≡ known.args.adler % 65536 = bit_and_ffff known.args.adler in
+    let h_s2 : (known.args.adler / 65536) % 65536 ≡ known.args.adler / 65536 = omega only (known.ranges.adler) in
+    (omega, omega only (known.s1.is), omega only (known.s2.is),
+     grind only (known.s1.is, h_and),
+     grind only (known.s2.is, h_s2))
+
+pub adler32_base-inner-preserved {𝓁} : adler32_base-inner-preserved-goal {𝓁}
+adler32_base-inner-preserved known =
+    let pos = known.chunks.pos in
+    let i = known.inner.i in
+    let xs = known.args.buf.now in
+    let b = known.element-buf.value in
+    let s1_0 = known.args.adler % 65536 in
+    let s2_0 = (known.args.adler / 65536) % 65536 in
+    let h_idx : pos + known.i.result ≡ pos + i + 1 = omega only (known.i.is) in
+    let h_take : take (pos + known.i.result) xs ≡ take (pos + i) xs ++ [ b ] =
+        ap (λ k. take k xs) h_idx ∙ take_next xs (pos + i) known.element-buf.is in
+    let h_s1_raw : adler_s1_raw s1_0 (take (pos + known.i.result) xs)
+        ≡ adler_s1_raw s1_0 (take (pos + i) xs) + b =
+        ap (adler_s1_raw s1_0) h_take ∙ adler_s1_append s1_0 (take (pos + i) xs) [ b ] in
+    let h_s2_raw : adler_s2_raw s1_0 s2_0 (take (pos + known.i.result) xs)
+        ≡ adler_s2_raw s1_0 s2_0 (take (pos + i) xs) + (adler_s1_raw s1_0 (take (pos + i) xs) + b) =
+        ap (adler_s2_raw s1_0 s2_0) h_take ∙ adler_s2_append s1_0 s2_0 (take (pos + i) xs) [ b ] in
+    let inv = known.inner.invariant in
+    let h_s1_mod : known.s1-2.result % BASE ≡ adler_s1_raw s1_0 (take (pos + known.i.result) xs) % BASE =
+        grind only (known.s1-2.is, inv.3, h_s1_raw) in
+    let h_s2_mod : known.s2-2.result % BASE ≡ adler_s2_raw s1_0 s2_0 (take (pos + known.i.result) xs) % BASE =
+        grind only (known.s2-2.is, known.s1-2.is, inv.3, inv.4, h_s2_raw) in
+    (omega only (known.inner-test.is, known.i.is),
+     omega only (known.s1-2.is, known.ranges-buf.value, known.i.is, inv.1),
+     grind only (known.s2-2.is, known.s1-2.is, known.ranges-buf.value, known.i.is, inv.1, inv.2),
+     h_s1_mod,
+     h_s2_mod)
+
+pub adler32_base-returns {𝓁} : adler32_base-returns-goal {𝓁}
+adler32_base-returns known =
+    let inv = known.chunks.invariant in
+    let h_eq : known.chunks.pos ≡ length known.args.buf.now =
+        omega only (inv.0, known.chunks-test.is, known.len-n.ensures.value) in
+    let h_take : take known.chunks.pos known.args.buf.now ≡ known.args.buf.now =
+        ap (λ k. take k known.args.buf.now) h_eq ∙ take_all known.args.buf.now in
+    grind only (inv.1, inv.2, inv.3, inv.4, h_take)
+
+pub slide_hash_base-slide-preserved {𝓁} : slide_hash_base-slide-preserved-goal {𝓁}
+slide_hash_base-slide-preserved known =
+    let inv = known.slide.invariant in
+    let i = known.slide.i in
+    let w = known.args.wsize in
+    let cur = known.slide.table in
+    let orig = known.args.table.old in
+    let m = known.element-table.value in
+    let v = known.if-m-wsize.value in
+    let h_val : v ≡ m - w =
+        elim known.if-m-wsize.branch [
+          inl way ↦ way.value-is
+        | inr way ↦ omega only (way.if-m-wsize.is, way.value-is)
+        ] in
+    let h_elem_orig : get_elem? orig i ≡ Some m =
+        sym (drop_head_elem orig i)
+        ∙ ap (λ l. get_elem? l 0) (sym inv.3)
+        ∙ drop_head_elem cur i
+        ∙ known.element-table.is in
+    let h_suc : known.i.result ≡ suc i = omega only (known.i.is) in
+    let h_lt_cur : i < length cur =
+        omega only (known.slide-test.is, known.len-n.ensures.value, inv.1) in
+    let h_take_set : take known.i.result (set cur i v) ≡ take i cur ++ [ v ] =
+        ap (λ k. take k (set cur i v)) h_suc ∙ take_set cur i v h_lt_cur in
+    let h_take_orig : take known.i.result orig ≡ take i orig ++ [ m ] =
+        ap (λ k. take k orig) known.i.is ∙ take_next orig i h_elem_orig in
+    let h_prefix : take known.i.result (set cur i v) ≡ slide_list w (take known.i.result orig) =
+        h_take_set
+        ∙ ap (λ t. t ++ [ v ]) inv.2
+        ∙ ap (λ x. slide_list w (take i orig) ++ [ x ]) h_val
+        ∙ sym (map_append (slide_elem w) (take i orig) [ m ])
+        ∙ ap (slide_list w) (sym h_take_orig) in
+    let h_drop_1 : drop known.i.result (set cur i v) ≡ drop (suc i) cur =
+        ap (λ k. drop k (set cur i v)) h_suc ∙ drop_set cur i v in
+    let h_drop_2 : drop (suc i) cur ≡ drop (suc i) orig =
+        grind only (inv.3, drop_next cur i known.element-table.is, drop_next orig i h_elem_orig) in
+    let h_drop : drop known.i.result (set cur i v) ≡ drop known.i.result orig =
+        h_drop_1 ∙ h_drop_2 ∙ ap (λ k. drop k orig) (sym h_suc) in
+    (omega only (known.slide-test.is, known.len-n.ensures.value, known.i.is),
+     grind only (lengths, inv.1),
+     h_prefix,
+     h_drop)

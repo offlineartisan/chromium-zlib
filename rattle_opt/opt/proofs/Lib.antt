@@ -1,0 +1,724 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, cond, drop, eqb, false, inl, inr, leb, length, ltb,
+    max, min, not, pos, refl, take, true, ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌,
+    ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.core.specs.Lemmas.Numbers.Simd use lanes
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    take_next
+from RattleIntegers.Integer use modulo
+from native.Bits use bit_laws
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_or, length-take, lengths, replicate, set
+from std.List use append-nil, append_assoc, foldl, map, zip_with
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.chromium_zlib_base.specs use
+    BASE, adler_s1_append, adler_s1_mod, adler_s1_raw, adler_s2_append, adler_s2_mod, adler_s2_raw,
+    bit_and_ffff, drop_head_elem, drop_set, map_append, slide_elem, slide_list, take_all, take_set
+from Rattle.chromium_zlib_opt.crate.needs use
+    adler32_opt-batches-init-goal, adler32_opt-batches-preserved-goal,
+    adler32_opt-inner-preserved-goal, adler32_opt-overflow_add-s1-goal,
+    adler32_opt-overflow_add-s2-2-goal, adler32_opt-overflow_add-s2-3-goal,
+    adler32_opt-overflow_mul-s2-3-goal, adler32_opt-returns-goal, adler32_opt-tail-preserved-goal,
+    load8_u32x8-returns-clause-bounds-goal, load8_u32x8-returns-clause-exact-goal,
+    slide_hash_opt-returns-goal, slide_hash_opt-simd-preserved-goal,
+    slide_hash_opt-tail-preserved-goal
+from Rattle.chromium_zlib_opt.specs use bounded8, bounded8_2x, sum8, wsum8
+
+-- ============================================================================
+-- General list & slice lemmas
+-- ============================================================================
+
+pub take_nil : {A : Type 0} (n : ℕ) → take {A = A} n [] ≡ []
+take_nil zero = refl
+take_nil (suc _) = refl
+
+pub drop_nil : {A : Type 0} (n : ℕ) → drop {A = A} n [] ≡ []
+drop_nil zero = refl
+drop_nil (suc _) = refl
+
+pub take_add : {A : Type 0} (n k : ℕ) (xs : List A)
+    → take (n + k) xs ≡ take n xs ++ take k (drop n xs)
+take_add zero k xs =
+    let h : 0 + k ≡ k = omega in
+    ap (λ m. take m xs) h
+take_add (suc n) k [] = take_nil (suc n + k) ∙ sym (take_nil k)
+take_add (suc n) k (x ∷ xs) =
+    let h : suc n + k ≡ suc (n + k) = omega in
+    ap (λ m. take m (x ∷ xs)) h ∙ ap (λ t. x ∷ t) (take_add n k xs)
+
+pub drop_add : {A : Type 0} (n k : ℕ) (xs : List A)
+    → drop k (drop n xs) ≡ drop (n + k) xs
+drop_add zero k xs =
+    let h : k ≡ 0 + k = omega in
+    ap (λ m. drop m xs) h
+drop_add (suc n) k [] = drop_nil k ∙ sym (drop_nil (suc n + k))
+drop_add (suc n) k (x ∷ xs) =
+    let h : suc (n + k) ≡ suc n + k = omega in
+    drop_add n k xs ∙ ap (λ m. drop m (x ∷ xs)) h
+
+pub take_append_exact : {A : Type 0} (n : ℕ) (xs ys : List A)
+    → length xs ≡ n → take n (xs ++ ys) ≡ xs
+take_append_exact zero [] _ _ = refl
+take_append_exact zero (_ ∷ _) _ h = absurd (omega only h)
+take_append_exact (suc _) [] _ h = absurd (omega only h)
+take_append_exact (suc n) (x ∷ xs) ys h = ap (λ t. x ∷ t) (take_append_exact n xs ys (omega only h))
+
+pub drop_append_exact : {A : Type 0} (n : ℕ) (xs ys : List A)
+    → length xs ≡ n → drop n (xs ++ ys) ≡ ys
+drop_append_exact zero [] _ _ = refl
+drop_append_exact zero (_ ∷ _) _ h = absurd (omega only h)
+drop_append_exact (suc _) [] _ h = absurd (omega only h)
+drop_append_exact (suc n) (_ ∷ xs) ys h = drop_append_exact n xs ys (omega only h)
+
+pub zip_with_sub_rep : (w : ℕ) (xs : List ℕ)
+    → zip_with (λ x y. x - y) xs (replicate (length xs) w) ≡ slide_list w xs
+unfolding replicate zip_with
+zip_with_sub_rep _ [] = refl
+zip_with_sub_rep w (x ∷ xs) = ap (λ t. (x - w) ∷ t) (zip_with_sub_rep w xs)
+
+-- ============================================================================
+-- 8-lane SIMD vector algebra lemmas
+-- ============================================================================
+
+pub list8_expand : (xs : List ℕ) → length xs ≡ 8
+    → xs ≡ get_or xs 0 0 ∷ get_or xs 1 0 ∷ get_or xs 2 0 ∷ get_or xs 3 0
+           ∷ get_or xs 4 0 ∷ get_or xs 5 0 ∷ get_or xs 6 0 ∷ get_or xs 7 0 ∷ []
+list8_expand (x0 ∷ x1 ∷ x2 ∷ x3 ∷ x4 ∷ x5 ∷ x6 ∷ x7 ∷ []) _ = refl
+list8_expand [] h = absurd (omega only h)
+list8_expand (_ ∷ []) h = absurd (omega only h)
+list8_expand (_ ∷ _ ∷ []) h = absurd (omega only h)
+list8_expand (_ ∷ _ ∷ _ ∷ []) h = absurd (omega only h)
+list8_expand (_ ∷ _ ∷ _ ∷ _ ∷ []) h = absurd (omega only h)
+list8_expand (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) h = absurd (omega only h)
+list8_expand (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) h = absurd (omega only h)
+list8_expand (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) h = absurd (omega only h)
+list8_expand (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) h = absurd (omega only h)
+
+pub u32_add_v8 : (a b : List ℕ) (limA limB : ℕ)
+    → bounded8 limA a → bounded8 limB b → limA + limB < 2 ^ 32
+    → let res = zip_with (λ x y. (x + y) % 2 ^ 32) a b in
+      bounded8 (limA + limB) res
+      × (sum8 res ≡ sum8 a + sum8 b)
+      × ((w : ℕ) → wsum8 w res ≡ wsum8 w a + wsum8 w b)
+unfolding zip_with
+u32_add_v8 a b limA limB ba bb hlim =
+    rw (list8_expand a ba.0, list8_expand b bb.0)
+      ((refl,
+        omega only (ba.1, bb.1, hlim), omega only (ba.2, bb.2, hlim),
+        omega only (ba.3, bb.3, hlim), omega only (ba.4, bb.4, hlim),
+        omega only (ba.5, bb.5, hlim), omega only (ba.6, bb.6, hlim),
+        omega only (ba.7, bb.7, hlim), omega only (ba.8, bb.8, hlim)),
+       omega only (ba.1, ba.2, ba.3, ba.4, ba.5, ba.6, ba.7, ba.8,
+                   bb.1, bb.2, bb.3, bb.4, bb.5, bb.6, bb.7, bb.8, hlim),
+       λ w.
+         let e0 : (get_or a 0 0 + get_or b 0 0) % 2 ^ 32 ≡ get_or a 0 0 + get_or b 0 0 = omega only (ba.1, bb.1, hlim) in
+         let e1 : (get_or a 1 0 + get_or b 1 0) % 2 ^ 32 ≡ get_or a 1 0 + get_or b 1 0 = omega only (ba.2, bb.2, hlim) in
+         let e2 : (get_or a 2 0 + get_or b 2 0) % 2 ^ 32 ≡ get_or a 2 0 + get_or b 2 0 = omega only (ba.3, bb.3, hlim) in
+         let e3 : (get_or a 3 0 + get_or b 3 0) % 2 ^ 32 ≡ get_or a 3 0 + get_or b 3 0 = omega only (ba.4, bb.4, hlim) in
+         let e4 : (get_or a 4 0 + get_or b 4 0) % 2 ^ 32 ≡ get_or a 4 0 + get_or b 4 0 = omega only (ba.5, bb.5, hlim) in
+         let e5 : (get_or a 5 0 + get_or b 5 0) % 2 ^ 32 ≡ get_or a 5 0 + get_or b 5 0 = omega only (ba.6, bb.6, hlim) in
+         let e6 : (get_or a 6 0 + get_or b 6 0) % 2 ^ 32 ≡ get_or a 6 0 + get_or b 6 0 = omega only (ba.7, bb.7, hlim) in
+         let e7 : (get_or a 7 0 + get_or b 7 0) % 2 ^ 32 ≡ get_or a 7 0 + get_or b 7 0 = omega only (ba.8, bb.8, hlim) in
+         rw (e0, e1, e2, e3, e4, e5, e6, e7) grind)
+
+pub u32_add_v8_2x : (p c : List ℕ) (limP2 limC : ℕ)
+    → bounded8_2x limP2 p → bounded8 limC c → limP2 + 2 * limC < 2 * (2 ^ 32)
+    → let res = zip_with (λ x y. (x + y) % 2 ^ 32) p c in
+      bounded8_2x (limP2 + 2 * limC) res
+      × (sum8 res ≡ sum8 p + sum8 c)
+unfolding zip_with
+u32_add_v8_2x p c limP2 limC bp bc hlim =
+    rw (list8_expand p bp.0, list8_expand c bc.0)
+      ((refl,
+        omega only (bp.1, bc.1, hlim), omega only (bp.2, bc.2, hlim),
+        omega only (bp.3, bc.3, hlim), omega only (bp.4, bc.4, hlim),
+        omega only (bp.5, bc.5, hlim), omega only (bp.6, bc.6, hlim),
+        omega only (bp.7, bc.7, hlim), omega only (bp.8, bc.8, hlim)),
+       omega only (bp.1, bp.2, bp.3, bp.4, bp.5, bp.6, bp.7, bp.8,
+                   bc.1, bc.2, bc.3, bc.4, bc.5, bc.6, bc.7, bc.8, hlim))
+
+pub u32_mul_w8 : (c : List ℕ) (limC w : ℕ)
+    → bounded8 limC c → w ≤ 32 → 7 ≤ w → 32 * limC < 2 ^ 32
+    → let wv = w ∷ (w - 1) ∷ (w - 2) ∷ (w - 3) ∷ (w - 4) ∷ (w - 5) ∷ (w - 6) ∷ (w - 7) ∷ [] in
+      let res = zip_with (λ x y. x * y % 2 ^ 32) c wv in
+      bounded8 (32 * limC) res × (sum8 res ≡ wsum8 w c)
+unfolding zip_with
+u32_mul_w8 c limC w bc hw1 hw2 hlim =
+    rw (list8_expand c bc.0)
+      ((refl,
+        grind only (bc.1, hw1, hw2, hlim), grind only (bc.2, hw1, hw2, hlim),
+        grind only (bc.3, hw1, hw2, hlim), grind only (bc.4, hw1, hw2, hlim),
+        grind only (bc.5, hw1, hw2, hlim), grind only (bc.6, hw1, hw2, hlim),
+        grind only (bc.7, hw1, hw2, hlim), grind only (bc.8, hw1, hw2, hlim)),
+       grind only (bc.1, bc.2, bc.3, bc.4, bc.5, bc.6, bc.7, bc.8, hw1, hw2, hlim))
+
+pub u32_reduce_sum8 : (v : List ℕ) → length v ≡ 8 → sum8 v < 2 ^ 32
+    → foldl (λ acc x. (acc + x) % 2 ^ 32) 0 v ≡ sum8 v
+unfolding foldl
+u32_reduce_sum8 v hlen hsum =
+    rw (list8_expand v hlen) (omega only hsum)
+
+pub cast_u8_v8 : (v : List ℕ) → length v ≡ 8
+    → (get_or v 0 0 < 256) × (get_or v 1 0 < 256) × (get_or v 2 0 < 256) × (get_or v 3 0 < 256)
+      × (get_or v 4 0 < 256) × (get_or v 5 0 < 256) × (get_or v 6 0 < 256) × (get_or v 7 0 < 256)
+    → map (λ x. modulo (pos x) (2 ^ 32)) v ≡ v
+unfolding map
+cast_u8_v8 v hlen hb =
+    rw (list8_expand v hlen)
+      (grind only (hb.0, hb.1, hb.2, hb.3, hb.4, hb.5, hb.6, hb.7))
+
+pub adler_block32 : (s1 s2 : ℕ) (b0 b1 b2 b3 : List ℕ)
+    → length b0 ≡ 8 → length b1 ≡ 8 → length b2 ≡ 8 → length b3 ≡ 8
+    → let blk = b0 ++ b1 ++ b2 ++ b3 in
+      (adler_s1_raw s1 blk ≡ s1 + sum8 b0 + sum8 b1 + sum8 b2 + sum8 b3)
+      × (adler_s2_raw s1 s2 blk
+         ≡ s2 + 32 * s1 + wsum8 32 b0 + wsum8 24 b1 + wsum8 16 b2 + wsum8 8 b3)
+adler_block32 s1 s2 b0 b1 b2 b3 h0 h1 h2 h3 =
+    rw (list8_expand b0 h0, list8_expand b1 h1, list8_expand b2 h2, list8_expand b3 h3)
+      (omega, omega)
+
+pub ruleset default_tactic = (
+    with_elements,
+    with_lists,
+    lanes,
+    append-nil,
+    append_assoc,
+    take_all,
+    adler_s1_append,
+    adler_s2_append,
+    adler_s1_mod,
+    adler_s2_mod,
+    map_append,
+    bit_and_ffff
+)
+
+-- ============================================================================
+-- slide_hash_opt proofs
+-- ============================================================================
+
+pub slide_hash_opt-simd-preserved {𝓁} : slide_hash_opt-simd-preserved-goal {𝓁}
+slide_hash_opt-simd-preserved known =
+    let inv = known.simd.invariant in
+    let pos = known.simd.pos in
+    let w = known.args.wsize in
+    let cur = known.simd.table in
+    let orig = known.args.table.old in
+    let next = known.borrow-index.new in
+    let sub_old = known.index-2.result.old in
+    let sub_new = known.index-2.result.new in
+    let out = known.saturating_sub-out.result in
+    let v = known.from_slice-v.result in
+    let h_len_cur : length cur ≡ length orig = inv.1 in
+    let h_rem : 16 ≤ length orig - pos = omega only (known.simd-test.is, known.len-n.ensures.value) in
+    let h_idx1 : known.index.result.now ≡ drop pos cur = grind only (known.index.ensures.value) in
+    let h_sub_old : sub_old ≡ drop pos cur = grind only (known.index-2.ensures.value) in
+    let h_next : next ≡ take pos cur ++ sub_new = grind only (known.index-2.ensures.value) in
+    let h_sub_new : sub_new ≡ out ++ drop 16 sub_old =
+        known.end-value ∙ known.copy_to_slice.ensures.value in
+    let h_v_eq : v ≡ take 16 (drop pos orig) =
+        known.from_slice-v.ensures.value ∙ ap (take 16) (h_idx1 ∙ inv.3) in
+    let h_len_v : length v ≡ 16 = known.from_slice-v.range-length in
+    let h_out_eq : out ≡ slide_list w (take 16 (drop pos orig)) =
+        known.saturating_sub-out.ensures.value
+        ∙ ap (λ r. zip_with (λ x y. x - y) v r) known.splat-vw.ensures.value
+        ∙ ap (λ k. zip_with (λ x y. x - y) v (replicate k w)) (sym h_len_v)
+        ∙ zip_with_sub_rep w v
+        ∙ ap (slide_list w) h_v_eq in
+    let h_len_take_pos : length (take pos cur) ≡ pos =
+        grind only (lengths, inv.0, h_len_cur) in
+    let h_len_out : length out ≡ 16 = known.saturating_sub-out.range-length in
+    let h_len_pref : length (take pos cur ++ out) ≡ known.pos.result =
+        grind only (lengths, h_len_take_pos, h_len_out, known.pos.is) in
+    let h_next_flat : next ≡ (take pos cur ++ out) ++ drop 16 sub_old =
+        h_next ∙ ap (λ t. take pos cur ++ t) h_sub_new ∙ sym (append_assoc (take pos cur) out (drop 16 sub_old)) in
+    let h_take_next : take known.pos.result next ≡ take pos cur ++ out =
+        ap (take known.pos.result) h_next_flat
+        ∙ take_append_exact known.pos.result (take pos cur ++ out) (drop 16 sub_old) h_len_pref in
+    let h_prefix : take known.pos.result next ≡ slide_list w (take known.pos.result orig) =
+        h_take_next
+        ∙ ap (λ a. a ++ out) inv.2
+        ∙ ap (λ b. slide_list w (take pos orig) ++ b) h_out_eq
+        ∙ sym (map_append (slide_elem w) (take pos orig) (take 16 (drop pos orig)))
+        ∙ ap (slide_list w) (sym (take_add pos 16 orig))
+        ∙ ap (λ k. slide_list w (take k orig)) (sym known.pos.is) in
+    let h_drop_next : drop known.pos.result next ≡ drop known.pos.result orig =
+        ap (drop known.pos.result) h_next_flat
+        ∙ drop_append_exact known.pos.result (take pos cur ++ out) (drop 16 sub_old) h_len_pref
+        ∙ ap (drop 16) (h_sub_old ∙ inv.3)
+        ∙ drop_add pos 16 orig
+        ∙ ap (λ k. drop k orig) (sym known.pos.is) in
+    (omega only (h_rem, known.pos.is),
+     known.borrow-index.length ∙ h_len_cur,
+     h_prefix,
+     h_drop_next)
+
+pub slide_hash_opt-tail-preserved {𝓁} : slide_hash_opt-tail-preserved-goal {𝓁}
+slide_hash_opt-tail-preserved known =
+    let inv = known.tail.invariant in
+    let i = known.tail.pos in
+    let w = known.args.wsize in
+    let cur = known.tail.table in
+    let orig = known.args.table.old in
+    let m = known.element-table.value in
+    let v = known.if-m-wsize.value in
+    let h_val : v ≡ m - w =
+        elim known.if-m-wsize.branch [
+          inl way ↦ way.value-is
+        | inr way ↦ omega only (way.if-m-wsize.is, way.value-is)
+        ] in
+    let h_elem_orig : get_elem? orig i ≡ Some m =
+        sym (drop_head_elem orig i)
+        ∙ ap (λ l. get_elem? l 0) (sym inv.3)
+        ∙ drop_head_elem cur i
+        ∙ known.element-table.is in
+    let h_suc : known.pos.result ≡ suc i = omega only (known.pos.is) in
+    let h_lt_cur : i < length cur =
+        omega only (known.tail-test.is, known.len-n.ensures.value, inv.1) in
+    let h_take_set : take known.pos.result (set cur i v) ≡ take i cur ++ [ v ] =
+        ap (λ k. take k (set cur i v)) h_suc ∙ take_set cur i v h_lt_cur in
+    let h_take_orig : take known.pos.result orig ≡ take i orig ++ [ m ] =
+        ap (λ k. take k orig) known.pos.is ∙ take_next orig i h_elem_orig in
+    let h_prefix : take known.pos.result (set cur i v) ≡ slide_list w (take known.pos.result orig) =
+        h_take_set
+        ∙ ap (λ t. t ++ [ v ]) inv.2
+        ∙ ap (λ x. slide_list w (take i orig) ++ [ x ]) h_val
+        ∙ sym (map_append (slide_elem w) (take i orig) [ m ])
+        ∙ ap (slide_list w) (sym h_take_orig) in
+    let h_drop_1 : drop known.pos.result (set cur i v) ≡ drop (suc i) cur =
+        ap (λ k. drop k (set cur i v)) h_suc ∙ drop_set cur i v in
+    let h_drop_2 : drop (suc i) cur ≡ drop (suc i) orig =
+        grind only (inv.3, drop_next cur i known.element-table.is, drop_next orig i h_elem_orig) in
+    let h_drop : drop known.pos.result (set cur i v) ≡ drop known.pos.result orig =
+        h_drop_1 ∙ h_drop_2 ∙ ap (λ k. drop k orig) (sym h_suc) in
+    (omega only (known.tail-test.is, known.len-n.ensures.value, known.pos.is),
+     grind only (lengths, inv.1),
+     h_prefix,
+     h_drop)
+
+pub slide_hash_opt-returns {𝓁} : slide_hash_opt-returns-goal {𝓁}
+slide_hash_opt-returns known =
+    let inv = known.tail.invariant in
+    let h_eq : known.tail.pos ≡ length known.args.table.old =
+        omega only (inv.0, known.tail-test.is, known.len-n.ensures.value) in
+    let h_take_t : take known.tail.pos known.tail.table ≡ known.tail.table =
+        ap (λ k. take k known.tail.table) (h_eq ∙ sym inv.1) ∙ take_all known.tail.table in
+    let h_take_o : take known.tail.pos known.args.table.old ≡ known.args.table.old =
+        ap (λ k. take k known.args.table.old) h_eq ∙ take_all known.args.table.old in
+    known.end-table ∙ sym h_take_t ∙ inv.2 ∙ ap (slide_list known.args.wsize) h_take_o
+
+-- ============================================================================
+-- adler32_opt proofs
+-- ============================================================================
+
+pub adler32_opt-batches-init {𝓁} : adler32_opt-batches-init-goal {𝓁}
+adler32_opt-batches-init known =
+    let h_and : bit_and known.args.adler 65535 ≡ known.args.adler % 65536 = bit_and_ffff known.args.adler in
+    let h_s2 : (known.args.adler / 65536) % 65536 ≡ known.args.adler / 65536 = omega only (known.ranges.adler) in
+    (omega, omega only (known.s1.is), omega only (known.s2.is),
+     grind only (known.s1.is, h_and),
+     grind only (known.s2.is, h_s2))
+
+pub drop_take_add : {A : Type 0} (n k : ℕ) (xs : List A)
+    → drop n (take (n + k) xs) ≡ take k (drop n xs)
+drop_take_add zero k xs =
+    let h : 0 + k ≡ k = omega in
+    ap (λ m. take m xs) h
+drop_take_add (suc n) k [] = ap (drop (suc n)) (take_nil (suc n + k)) ∙ sym (take_nil k)
+drop_take_add (suc n) k (x ∷ xs) =
+    let h : suc n + k ≡ suc (n + k) = omega in
+    ap (λ m. drop (suc n) (take m (x ∷ xs))) h ∙ drop_take_add n k xs
+
+pub load8_u32x8-returns-clause-exact {𝓁} : load8_u32x8-returns-clause-exact-goal {𝓁}
+load8_u32x8-returns-clause-exact known =
+    let r = known.from_slice.result in
+    let t = take 8 (drop known.args.off known.args.buf.now) in
+    let h_cast : known.cast.result ≡ r =
+        known.cast.ensures.value
+        ∙ cast_u8_v8 r known.from_slice.range-length (grind only (known.from_slice.range-lanes)) in
+    let h_slice : known.index.result.now ≡ t =
+        grind only (known.index.ensures.value)
+        ∙ drop_take_add known.args.off 8 known.args.buf.now in
+    let h_len : length t ≡ 8 = grind only (lengths, known.requires) in
+    h_cast ∙ known.from_slice.ensures.value ∙ ap (take 8) h_slice
+    ∙ ap (λ k. take k t) (sym h_len)
+    ∙ take_all t
+
+pub load8_u32x8-returns-clause-bounds {𝓁} : load8_u32x8-returns-clause-bounds-goal {𝓁}
+load8_u32x8-returns-clause-bounds known =
+    let r = known.from_slice.result in
+    let h_cast : known.cast.result ≡ r =
+        known.cast.ensures.value
+        ∙ cast_u8_v8 r known.from_slice.range-length (grind only (known.from_slice.range-lanes)) in
+    subst (bounded8 255) (sym h_cast)
+      (grind only (known.from_slice.range-length, known.from_slice.range-lanes))
+
+pub adler32_opt-inner-preserved {𝓁} : adler32_opt-inner-preserved-goal {𝓁}
+adler32_opt-inner-preserved known =
+    let inv = known.inner.invariant in
+    let k = known.inner.k in
+    let batch = known.if-blocks-ge172.batch in
+    let pos = known.batches.pos in
+    let xs = known.args.buf.now in
+    let h_batch_le : batch ≤ 172 =
+        elim known.if-blocks-ge172.branch [
+          inl way ↦ omega only (way.batch-is)
+        | inr way ↦ omega only (way.if-blocks-ge172.is, way.batch-is)
+        ] in
+    let h_k_lt : k < 172 = omega only (known.inner-test.is, h_batch_le) in
+    let r0 = known.load8_u32x8-b0.result in
+    let r1 = known.load8_u32x8-b1.result in
+    let r2 = known.load8_u32x8-b2.result in
+    let r3 = known.load8_u32x8-b3.result in
+    let bb0 = known.load8_u32x8-b0.ensures.bounds in
+    let bb1 = known.load8_u32x8-b1.ensures.bounds in
+    let bb2 = known.load8_u32x8-b2.ensures.bounds in
+    let bb3 = known.load8_u32x8-b3.ensures.bounds in
+    let h_c_lim : 255 * k + 255 < 2 ^ 32 = omega only h_k_lt in
+    let h_p_lim : 255 * k * k + 2 * (255 * k) < 2 * (2 ^ 32) = grind only h_k_lt in
+    let sc0 = u32_add_v8 known.inner.c0 r0 (255 * k) 255 inv.1 bb0 h_c_lim in
+    let sc1 = u32_add_v8 known.inner.c1 r1 (255 * k) 255 inv.2 bb1 h_c_lim in
+    let sc2 = u32_add_v8 known.inner.c2 r2 (255 * k) 255 inv.3 bb2 h_c_lim in
+    let sc3 = u32_add_v8 known.inner.c3 r3 (255 * k) 255 inv.4 bb3 h_c_lim in
+    let sp0 = u32_add_v8_2x known.inner.p0 known.inner.c0 (255 * k * k) (255 * k) inv.5 inv.1 h_p_lim in
+    let sp1 = u32_add_v8_2x known.inner.p1 known.inner.c1 (255 * k * k) (255 * k) inv.6 inv.2 h_p_lim in
+    let sp2 = u32_add_v8_2x known.inner.p2 known.inner.c2 (255 * k * k) (255 * k) inv.7 inv.3 h_p_lim in
+    let sp3 = u32_add_v8_2x known.inner.p3 known.inner.c3 (255 * k * k) (255 * k) inv.8 inv.4 h_p_lim in
+    let hc0 : known.add-c0.result ≡ zip_with (λ x y. (x + y) % 2 ^ 32) known.inner.c0 r0 = known.add-c0.ensures.value in
+    let hc1 : known.add-c1.result ≡ zip_with (λ x y. (x + y) % 2 ^ 32) known.inner.c1 r1 = known.add-c1.ensures.value in
+    let hc2 : known.add-c2.result ≡ zip_with (λ x y. (x + y) % 2 ^ 32) known.inner.c2 r2 = known.add-c2.ensures.value in
+    let hc3 : known.add-c3.result ≡ zip_with (λ x y. (x + y) % 2 ^ 32) known.inner.c3 r3 = known.add-c3.ensures.value in
+    let hp0 : known.add-p0.result ≡ zip_with (λ x y. (x + y) % 2 ^ 32) known.inner.p0 known.inner.c0 = known.add-p0.ensures.value in
+    let hp1 : known.add-p1.result ≡ zip_with (λ x y. (x + y) % 2 ^ 32) known.inner.p1 known.inner.c1 = known.add-p1.ensures.value in
+    let hp2 : known.add-p2.result ≡ zip_with (λ x y. (x + y) % 2 ^ 32) known.inner.p2 known.inner.c2 = known.add-p2.ensures.value in
+    let hp3 : known.add-p3.result ≡ zip_with (λ x y. (x + y) % 2 ^ 32) known.inner.p3 known.inner.c3 = known.add-p3.ensures.value in
+    let tail_xs = drop pos xs in
+    let h_r0 : r0 ≡ take 8 (drop (32 * k) tail_xs) =
+        known.load8_u32x8-b0.ensures.exact
+        ∙ ap (take 8) (grind only (known.off.is, drop_add pos (32 * k) xs)) in
+    let h_r1 : r1 ≡ take 8 (drop (32 * k + 8) tail_xs) =
+        known.load8_u32x8-b1.ensures.exact
+        ∙ ap (take 8) (grind only (known.off.is, drop_add pos (32 * k + 8) xs)) in
+    let h_r2 : r2 ≡ take 8 (drop (32 * k + 16) tail_xs) =
+        known.load8_u32x8-b2.ensures.exact
+        ∙ ap (take 8) (grind only (known.off.is, drop_add pos (32 * k + 16) xs)) in
+    let h_r3 : r3 ≡ take 8 (drop (32 * k + 24) tail_xs) =
+        known.load8_u32x8-b3.ensures.exact
+        ∙ ap (take 8) (grind only (known.off.is, drop_add pos (32 * k + 24) xs)) in
+    let h_blk32 : take 32 (drop (32 * k) tail_xs) ≡ r0 ++ r1 ++ r2 ++ r3 =
+        let t0 = take_add 8 24 (drop (32 * k) tail_xs) in
+        let t1 = take_add 8 16 (drop 8 (drop (32 * k) tail_xs)) in
+        let t2 = take_add 8 8 (drop 8 (drop 8 (drop (32 * k) tail_xs))) in
+        grind only (t0, t1, t2, h_r0, h_r1, h_r2, h_r3,
+                    drop_add (32 * k) 8 tail_xs,
+                    drop_add (32 * k + 8) 8 tail_xs,
+                    drop_add (32 * k + 16) 8 tail_xs,
+                    append_assoc) in
+    let h_take_step : take (32 * known.k.result) tail_xs ≡ take (32 * k) tail_xs ++ (r0 ++ r1 ++ r2 ++ r3) =
+        ap (λ m. take m tail_xs) (omega only (known.k.is))
+        ∙ take_add (32 * k) 32 tail_xs
+        ∙ ap (λ t. take (32 * k) tail_xs ++ t) h_blk32 in
+    let s1_mid = adler_s1_raw known.batches.s1 (take (32 * k) tail_xs) in
+    let s2_mid = adler_s2_raw known.batches.s1 known.batches.s2 (take (32 * k) tail_xs) in
+    let blk_law = adler_block32 s1_mid s2_mid r0 r1 r2 r3 bb0.0 bb1.0 bb2.0 bb3.0 in
+    let h_s1_next : adler_s1_raw known.batches.s1 (take (32 * known.k.result) tail_xs)
+        ≡ known.batches.s1 + sum8 known.add-c0.result + sum8 known.add-c1.result
+          + sum8 known.add-c2.result + sum8 known.add-c3.result =
+        ap (adler_s1_raw known.batches.s1) h_take_step
+        ∙ adler_s1_append known.batches.s1 (take (32 * k) tail_xs) (r0 ++ r1 ++ r2 ++ r3)
+        ∙ blk_law.0
+        ∙ grind only (inv.9, hc0, hc1, hc2, hc3, sc0.1, sc1.1, sc2.1, sc3.1) in
+    let h_s2_next : adler_s2_raw known.batches.s1 known.batches.s2 (take (32 * known.k.result) tail_xs)
+        ≡ known.batches.s2
+          + 32 * known.k.result * known.batches.s1
+          + 32 * (sum8 known.add-p0.result + sum8 known.add-p1.result
+                  + sum8 known.add-p2.result + sum8 known.add-p3.result)
+          + wsum8 32 known.add-c0.result + wsum8 24 known.add-c1.result
+          + wsum8 16 known.add-c2.result + wsum8 8 known.add-c3.result =
+        ap (adler_s2_raw known.batches.s1 known.batches.s2) h_take_step
+        ∙ adler_s2_append known.batches.s1 known.batches.s2 (take (32 * k) tail_xs) (r0 ++ r1 ++ r2 ++ r3)
+        ∙ blk_law.1
+        ∙ grind only (inv.9, inv.10, known.k.is,
+                      hc0, hc1, hc2, hc3, hp0, hp1, hp2, hp3,
+                      sc0.2 32, sc1.2 24, sc2.2 16, sc3.2 8,
+                      sp0.1, sp1.1, sp2.1, sp3.1) in
+    let h_lim_c_eq : 255 * k + 255 ≡ 255 * known.k.result = omega only (known.k.is) in
+    let h_lim_p_le : 255 * k * k + 2 * (255 * k) ≤ 255 * known.k.result * known.k.result =
+        grind only (known.k.is) in
+    (omega only (known.inner-test.is, known.k.is),
+     grind only (hc0, sc0.0, h_lim_c_eq),
+     grind only (hc1, sc1.0, h_lim_c_eq),
+     grind only (hc2, sc2.0, h_lim_c_eq),
+     grind only (hc3, sc3.0, h_lim_c_eq),
+     grind only (hp0, sp0.0, h_lim_p_le),
+     grind only (hp1, sp1.0, h_lim_p_le),
+     grind only (hp2, sp2.0, h_lim_p_le),
+     grind only (hp3, sp3.0, h_lim_p_le),
+     h_s1_next,
+     h_s2_next)
+
+-- Shared helper computing exact values & bounds for sum_c, sum_p, sum_w after the inner loop.
+pub batch_sums_facts :
+    (k : ℕ) (c0 c1 c2 c3 p0 p1 p2 p3 : List ℕ)
+    → k ≤ 172
+    → bounded8 (255 * k) c0 → bounded8 (255 * k) c1
+    → bounded8 (255 * k) c2 → bounded8 (255 * k) c3
+    → bounded8_2x (255 * k * k) p0 → bounded8_2x (255 * k * k) p1
+    → bounded8_2x (255 * k * k) p2 → bounded8_2x (255 * k * k) p3
+    → let add_v = zip_with (λ x y. (x + y) % 2 ^ 32) in
+      let mul_v = zip_with (λ x y. x * y % 2 ^ 32) in
+      let red = foldl (λ acc x. (acc + x) % 2 ^ 32) 0 in
+      let w0 = 32 ∷ 31 ∷ 30 ∷ 29 ∷ 28 ∷ 27 ∷ 26 ∷ 25 ∷ [] in
+      let w1 = 24 ∷ 23 ∷ 22 ∷ 21 ∷ 20 ∷ 19 ∷ 18 ∷ 17 ∷ [] in
+      let w2 = 16 ∷ 15 ∷ 14 ∷ 13 ∷ 12 ∷ 11 ∷ 10 ∷ 9 ∷ [] in
+      let w3 = 8 ∷ 7 ∷ 6 ∷ 5 ∷ 4 ∷ 3 ∷ 2 ∷ 1 ∷ [] in
+      let sc = red (add_v (add_v c0 c1) (add_v c2 c3)) in
+      let sp = red (add_v (add_v p0 p1) (add_v p2 p3)) in
+      let sw = red (add_v (add_v (mul_v c0 w0) (mul_v c1 w1)) (add_v (mul_v c2 w2) (mul_v c3 w3))) in
+      (sc ≡ sum8 c0 + sum8 c1 + sum8 c2 + sum8 c3)
+      × (sp ≡ sum8 p0 + sum8 p1 + sum8 p2 + sum8 p3)
+      × (sw ≡ wsum8 32 c0 + wsum8 24 c1 + wsum8 16 c2 + wsum8 8 c3)
+      × (sc ≤ 32 * 255 * 172)
+      × (2 * sp ≤ 32 * 255 * 172 * 172)
+      × (sw ≤ 528 * 255 * 172)
+batch_sums_facts k c0 c1 c2 c3 p0 p1 p2 p3 hk bc0 bc1 bc2 bc3 bp0 bp1 bp2 bp3 =
+    let lc = 255 * k in
+    let lp2 = 255 * k * k in
+    let h1 : lc + lc < 2 ^ 32 = omega only hk in
+    let h2 : (lc + lc) + (lc + lc) < 2 ^ 32 = omega only hk in
+    let c01 = u32_add_v8 c0 c1 lc lc bc0 bc1 h1 in
+    let c23 = u32_add_v8 c2 c3 lc lc bc2 bc3 h1 in
+    let c0123 = u32_add_v8 _ _ (lc + lc) (lc + lc) c01.0 c23.0 h2 in
+    let h_sc_bnd : sum8 (zip_with (λ x y. (x + y) % 2 ^ 32)
+                           (zip_with (λ x y. (x + y) % 2 ^ 32) c0 c1)
+                           (zip_with (λ x y. (x + y) % 2 ^ 32) c2 c3)) ≤ 32 * 255 * 172 =
+        omega only (c0123.1, c01.1, c23.1, hk,
+                    bc0.1, bc0.2, bc0.3, bc0.4, bc0.5, bc0.6, bc0.7, bc0.8,
+                    bc1.1, bc1.2, bc1.3, bc1.4, bc1.5, bc1.6, bc1.7, bc1.8,
+                    bc2.1, bc2.2, bc2.3, bc2.4, bc2.5, bc2.6, bc2.7, bc2.8,
+                    bc3.1, bc3.2, bc3.3, bc3.4, bc3.5, bc3.6, bc3.7, bc3.8) in
+    let h_sc_eq = u32_reduce_sum8 _ c0123.0.0 (omega only h_sc_bnd) ∙ c0123.1 ∙ omega only (c01.1, c23.1) in
+    -- prefix sums p0..p3
+    let hp_lim1 : lp2 + lp2 < 2 * (2 ^ 32) = grind only hk in
+    let hp_lim2 : (lp2 + lp2) + (lp2 + lp2) < 2 * (2 ^ 32) = grind only hk in
+    let bp0_1 : bounded8 lp2 p0 = (bp0.0, omega only bp0.1, omega only bp0.2, omega only bp0.3, omega only bp0.4,
+                                   omega only bp0.5, omega only bp0.6, omega only bp0.7, omega only bp0.8) in
+    let bp1_1 : bounded8 lp2 p1 = (bp1.0, omega only bp1.1, omega only bp1.2, omega only bp1.3, omega only bp1.4,
+                                   omega only bp1.5, omega only bp1.6, omega only bp1.7, omega only bp1.8) in
+    let bp2_1 : bounded8 lp2 p2 = (bp2.0, omega only bp2.1, omega only bp2.2, omega only bp2.3, omega only bp2.4,
+                                   omega only bp2.5, omega only bp2.6, omega only bp2.7, omega only bp2.8) in
+    let bp3_1 : bounded8 lp2 p3 = (bp3.0, omega only bp3.1, omega only bp3.2, omega only bp3.3, omega only bp3.4,
+                                   omega only bp3.5, omega only bp3.6, omega only bp3.7, omega only bp3.8) in
+    let p01 = u32_add_v8 p0 p1 lp2 lp2 bp0_1 bp1_1 (grind only hk) in
+    let p23 = u32_add_v8 p2 p3 lp2 lp2 bp2_1 bp3_1 (grind only hk) in
+    let p0123 = u32_add_v8 _ _ (lp2 + lp2) (lp2 + lp2) p01.0 p23.0 (grind only hk) in
+    let h_sp_bnd : 2 * sum8 (zip_with (λ x y. (x + y) % 2 ^ 32)
+                               (zip_with (λ x y. (x + y) % 2 ^ 32) p0 p1)
+                               (zip_with (λ x y. (x + y) % 2 ^ 32) p2 p3)) ≤ 32 * 255 * 172 * 172 =
+        grind only (p0123.1, p01.1, p23.1, hk,
+                    bp0.1, bp0.2, bp0.3, bp0.4, bp0.5, bp0.6, bp0.7, bp0.8,
+                    bp1.1, bp1.2, bp1.3, bp1.4, bp1.5, bp1.6, bp1.7, bp1.8,
+                    bp2.1, bp2.2, bp2.3, bp2.4, bp2.5, bp2.6, bp2.7, bp2.8,
+                    bp3.1, bp3.2, bp3.3, bp3.4, bp3.5, bp3.6, bp3.7, bp3.8) in
+    let h_sp_eq = u32_reduce_sum8 _ p0123.0.0 (omega only h_sp_bnd) ∙ p0123.1 ∙ omega only (p01.1, p23.1) in
+    -- weighted sums w0..w3
+    let hw_lim : 32 * lc < 2 ^ 32 = omega only hk in
+    let m0 = u32_mul_w8 c0 lc 32 bc0 omega omega hw_lim in
+    let m1 = u32_mul_w8 c1 lc 24 bc1 omega omega hw_lim in
+    let m2 = u32_mul_w8 c2 lc 16 bc2 omega omega hw_lim in
+    let m3 = u32_mul_w8 c3 lc 8 bc3 omega omega hw_lim in
+    let m01 = u32_add_v8 _ _ (32 * lc) (32 * lc) m0.0 m1.0 (omega only hk) in
+    let m23 = u32_add_v8 _ _ (32 * lc) (32 * lc) m2.0 m3.0 (omega only hk) in
+    let m0123 = u32_add_v8 _ _ (32 * lc + 32 * lc) (32 * lc + 32 * lc) m01.0 m23.0 (omega only hk) in
+    let h_sw_bnd : sum8 (zip_with (λ x y. (x + y) % 2 ^ 32)
+                           (zip_with (λ x y. (x + y) % 2 ^ 32)
+                             (zip_with (λ x y. x * y % 2 ^ 32) c0 (32 ∷ 31 ∷ 30 ∷ 29 ∷ 28 ∷ 27 ∷ 26 ∷ 25 ∷ []))
+                             (zip_with (λ x y. x * y % 2 ^ 32) c1 (24 ∷ 23 ∷ 22 ∷ 21 ∷ 20 ∷ 19 ∷ 18 ∷ 17 ∷ [])))
+                           (zip_with (λ x y. (x + y) % 2 ^ 32)
+                             (zip_with (λ x y. x * y % 2 ^ 32) c2 (16 ∷ 15 ∷ 14 ∷ 13 ∷ 12 ∷ 11 ∷ 10 ∷ 9 ∷ []))
+                             (zip_with (λ x y. x * y % 2 ^ 32) c3 (8 ∷ 7 ∷ 6 ∷ 5 ∷ 4 ∷ 3 ∷ 2 ∷ 1 ∷ []))))
+                   ≤ 528 * 255 * 172 =
+        omega only (m0123.1, m01.1, m23.1, m0.1, m1.1, m2.1, m3.1, hk,
+                    bc0.1, bc0.2, bc0.3, bc0.4, bc0.5, bc0.6, bc0.7, bc0.8,
+                    bc1.1, bc1.2, bc1.3, bc1.4, bc1.5, bc1.6, bc1.7, bc1.8,
+                    bc2.1, bc2.2, bc2.3, bc2.4, bc2.5, bc2.6, bc2.7, bc2.8,
+                    bc3.1, bc3.2, bc3.3, bc3.4, bc3.5, bc3.6, bc3.7, bc3.8) in
+    let h_sw_eq = u32_reduce_sum8 _ m0123.0.0 (omega only h_sw_bnd) ∙ m0123.1 ∙ omega only (m01.1, m23.1, m0.1, m1.1, m2.1, m3.1) in
+    (h_sc_eq, h_sp_eq, h_sw_eq,
+     rw h_sc_eq (omega only (h_sc_bnd, c0123.1, c01.1, c23.1)),
+     rw h_sp_eq (omega only (h_sp_bnd, p0123.1, p01.1, p23.1)),
+     rw h_sw_eq (omega only (h_sw_bnd, m0123.1, m01.1, m23.1, m0.1, m1.1, m2.1, m3.1)))
+
+pub adler32_opt-overflow_mul-s2-3 {𝓁} : adler32_opt-overflow_mul-s2-3-goal {𝓁}
+adler32_opt-overflow_mul-s2-3 known =
+    let inv = known.inner.invariant in
+    let h_batch_le : known.if-blocks-ge172.batch ≤ 172 =
+        elim known.if-blocks-ge172.branch [
+          inl way ↦ omega only (way.batch-is)
+        | inr way ↦ omega only (way.if-blocks-ge172.is, way.batch-is)
+        ] in
+    let hk : known.inner.k ≤ 172 = omega only (inv.0, h_batch_le) in
+    let f = batch_sums_facts known.inner.k known.inner.c0 known.inner.c1 known.inner.c2 known.inner.c3
+        known.inner.p0 known.inner.p1 known.inner.p2 known.inner.p3
+        hk inv.1 inv.2 inv.3 inv.4 inv.5 inv.6 inv.7 inv.8 in
+    let h_sp : known.reduce_sum-sum_p.result ≡ sum8 known.inner.p0 + sum8 known.inner.p1 + sum8 known.inner.p2 + sum8 known.inner.p3 =
+        grind only (known.reduce_sum-sum_p.ensures.value, known.add-4.ensures.value, known.add-5.ensures.value, known.add-6.ensures.value, f.1) in
+    omega only (h_sp, f.1, f.4)
+
+pub adler32_opt-overflow_add-s2-2 {𝓁} : adler32_opt-overflow_add-s2-2-goal {𝓁}
+adler32_opt-overflow_add-s2-2 known =
+    let inv = known.inner.invariant in
+    let binv = known.batches.invariant in
+    let h_batch_le : known.if-blocks-ge172.batch ≤ 172 =
+        elim known.if-blocks-ge172.branch [
+          inl way ↦ omega only (way.batch-is)
+        | inr way ↦ omega only (way.if-blocks-ge172.is, way.batch-is)
+        ] in
+    let hk : known.inner.k ≤ 172 = omega only (inv.0, h_batch_le) in
+    let f = batch_sums_facts known.inner.k known.inner.c0 known.inner.c1 known.inner.c2 known.inner.c3
+        known.inner.p0 known.inner.p1 known.inner.p2 known.inner.p3
+        hk inv.1 inv.2 inv.3 inv.4 inv.5 inv.6 inv.7 inv.8 in
+    let h_sp : known.reduce_sum-sum_p.result ≡ sum8 known.inner.p0 + sum8 known.inner.p1 + sum8 known.inner.p2 + sum8 known.inner.p3 =
+        grind only (known.reduce_sum-sum_p.ensures.value, known.add-4.ensures.value, known.add-5.ensures.value, known.add-6.ensures.value, f.1) in
+    grind only (h_sp, f.1, f.4, binv.1, binv.2, known.b32.is, h_batch_le)
+
+pub adler32_opt-overflow_add-s2-3 {𝓁} : adler32_opt-overflow_add-s2-3-goal {𝓁}
+adler32_opt-overflow_add-s2-3 known =
+    let inv = known.inner.invariant in
+    let binv = known.batches.invariant in
+    let h_batch_le : known.if-blocks-ge172.batch ≤ 172 =
+        elim known.if-blocks-ge172.branch [
+          inl way ↦ omega only (way.batch-is)
+        | inr way ↦ omega only (way.if-blocks-ge172.is, way.batch-is)
+        ] in
+    let hk : known.inner.k ≤ 172 = omega only (inv.0, h_batch_le) in
+    let f = batch_sums_facts known.inner.k known.inner.c0 known.inner.c1 known.inner.c2 known.inner.c3
+        known.inner.p0 known.inner.p1 known.inner.p2 known.inner.p3
+        hk inv.1 inv.2 inv.3 inv.4 inv.5 inv.6 inv.7 inv.8 in
+    let h_sp : known.reduce_sum-sum_p.result ≡ sum8 known.inner.p0 + sum8 known.inner.p1 + sum8 known.inner.p2 + sum8 known.inner.p3 =
+        grind only (known.reduce_sum-sum_p.ensures.value, known.add-4.ensures.value, known.add-5.ensures.value, known.add-6.ensures.value, f.1) in
+    let h_sw : known.reduce_sum-sum_w.result ≡ wsum8 32 known.inner.c0 + wsum8 24 known.inner.c1 + wsum8 16 known.inner.c2 + wsum8 8 known.inner.c3 =
+        grind only (known.reduce_sum-sum_w.ensures.value, known.mul.ensures.value, known.mul-2.ensures.value,
+                    known.mul-3.ensures.value, known.mul-4.ensures.value, known.add-7.ensures.value,
+                    known.add-8.ensures.value, known.add-9.ensures.value,
+                    known.from_array-w0.ensures.value, known.from_array-w1.ensures.value,
+                    known.from_array-w2.ensures.value, known.from_array-w3.ensures.value, f.2) in
+    grind only (h_sp, h_sw, f.1, f.2, f.4, f.5, binv.1, binv.2, known.b32.is, h_batch_le)
+
+pub adler32_opt-overflow_add-s1 {𝓁} : adler32_opt-overflow_add-s1-goal {𝓁}
+adler32_opt-overflow_add-s1 known =
+    let inv = known.inner.invariant in
+    let binv = known.batches.invariant in
+    let h_batch_le : known.if-blocks-ge172.batch ≤ 172 =
+        elim known.if-blocks-ge172.branch [
+          inl way ↦ omega only (way.batch-is)
+        | inr way ↦ omega only (way.if-blocks-ge172.is, way.batch-is)
+        ] in
+    let hk : known.inner.k ≤ 172 = omega only (inv.0, h_batch_le) in
+    let f = batch_sums_facts known.inner.k known.inner.c0 known.inner.c1 known.inner.c2 known.inner.c3
+        known.inner.p0 known.inner.p1 known.inner.p2 known.inner.p3
+        hk inv.1 inv.2 inv.3 inv.4 inv.5 inv.6 inv.7 inv.8 in
+    let h_sc : known.reduce_sum-sum_c.result ≡ sum8 known.inner.c0 + sum8 known.inner.c1 + sum8 known.inner.c2 + sum8 known.inner.c3 =
+        grind only (known.reduce_sum-sum_c.ensures.value, known.add.ensures.value, known.add-2.ensures.value, known.add-3.ensures.value, f.0) in
+    omega only (h_sc, f.0, f.3, binv.1)
+
+pub adler32_opt-batches-preserved {𝓁} : adler32_opt-batches-preserved-goal {𝓁}
+adler32_opt-batches-preserved known =
+    let inv = known.inner.invariant in
+    let binv = known.batches.invariant in
+    let pos = known.batches.pos in
+    let xs = known.args.buf.now in
+    let s1_0 = known.args.adler % 65536 in
+    let s2_0 = (known.args.adler / 65536) % 65536 in
+    let batch = known.if-blocks-ge172.batch in
+    let h_batch_le : batch ≤ 172 =
+        elim known.if-blocks-ge172.branch [
+          inl way ↦ omega only (way.batch-is)
+        | inr way ↦ omega only (way.if-blocks-ge172.is, way.batch-is)
+        ] in
+    let h_batch_blks : batch ≤ known.blocks.result =
+        elim known.if-blocks-ge172.branch [
+          inl way ↦ omega only (way.if-blocks-ge172.is, way.batch-is)
+        | inr way ↦ omega only (way.batch-is)
+        ] in
+    let h_k_eq : known.inner.k ≡ batch = omega only (inv.0, known.inner-test.is) in
+    let hk : known.inner.k ≤ 172 = omega only (h_k_eq, h_batch_le) in
+    let f = batch_sums_facts known.inner.k known.inner.c0 known.inner.c1 known.inner.c2 known.inner.c3
+        known.inner.p0 known.inner.p1 known.inner.p2 known.inner.p3
+        hk inv.1 inv.2 inv.3 inv.4 inv.5 inv.6 inv.7 inv.8 in
+    let h_sc : known.reduce_sum-sum_c.result ≡ sum8 known.inner.c0 + sum8 known.inner.c1 + sum8 known.inner.c2 + sum8 known.inner.c3 =
+        grind only (known.reduce_sum-sum_c.ensures.value, known.add.ensures.value, known.add-2.ensures.value, known.add-3.ensures.value, f.0) in
+    let h_sp : known.reduce_sum-sum_p.result ≡ sum8 known.inner.p0 + sum8 known.inner.p1 + sum8 known.inner.p2 + sum8 known.inner.p3 =
+        grind only (known.reduce_sum-sum_p.ensures.value, known.add-4.ensures.value, known.add-5.ensures.value, known.add-6.ensures.value, f.1) in
+    let h_sw : known.reduce_sum-sum_w.result ≡ wsum8 32 known.inner.c0 + wsum8 24 known.inner.c1 + wsum8 16 known.inner.c2 + wsum8 8 known.inner.c3 =
+        grind only (known.reduce_sum-sum_w.ensures.value, known.mul.ensures.value, known.mul-2.ensures.value,
+                    known.mul-3.ensures.value, known.mul-4.ensures.value, known.add-7.ensures.value,
+                    known.add-8.ensures.value, known.add-9.ensures.value,
+                    known.from_array-w0.ensures.value, known.from_array-w1.ensures.value,
+                    known.from_array-w2.ensures.value, known.from_array-w3.ensures.value, f.2) in
+    let h_take_split : take known.pos.result xs ≡ take pos xs ++ take (32 * known.inner.k) (drop pos xs) =
+        ap (λ m. take m xs) (omega only (known.pos.is, h_k_eq))
+        ∙ take_add pos (32 * known.inner.k) xs in
+    let seg = take (32 * known.inner.k) (drop pos xs) in
+    let h_s1_final : known.s1-2.result ≡ adler_s1_raw s1_0 (take known.pos.result xs) % BASE =
+        let p1 = ap (λ l. adler_s1_raw s1_0 l % BASE) h_take_split in
+        let p2 = ap (λ v. v % BASE) (adler_s1_append s1_0 (take pos xs) seg) in
+        let p3 = sym (adler_s1_mod (adler_s1_raw s1_0 (take pos xs)) seg) in
+        let p4 = ap (λ a. adler_s1_raw a seg % BASE) (sym binv.3) in
+        let p5 = ap (λ v. v % BASE) inv.9 in
+        grind only (known.s1-2.is, h_sc, sym (p1 ∙ p2 ∙ p3 ∙ p4 ∙ p5)) in
+    let h_s2_final : known.s2-2.result ≡ adler_s2_raw s1_0 s2_0 (take known.pos.result xs) % BASE =
+        let p1 = ap (λ l. adler_s2_raw s1_0 s2_0 l % BASE) h_take_split in
+        let p2 = ap (λ v. v % BASE) (adler_s2_append s1_0 s2_0 (take pos xs) seg) in
+        let p3 = sym (adler_s2_mod (adler_s1_raw s1_0 (take pos xs)) (adler_s2_raw s1_0 s2_0 (take pos xs)) seg) in
+        let p4 = ap (λ a. adler_s2_raw a (adler_s2_raw s1_0 s2_0 (take pos xs) % BASE) seg % BASE) (sym binv.3) in
+        let p5 = ap (λ b. adler_s2_raw known.batches.s1 b seg % BASE) (sym binv.4) in
+        let p6 = ap (λ v. v % BASE) inv.10 in
+        grind only (known.s2-2.is, known.b32.is, h_k_eq, h_sp, h_sw, sym (p1 ∙ p2 ∙ p3 ∙ p4 ∙ p5 ∙ p6)) in
+    (omega only (known.pos.is, h_batch_blks, known.blocks.is, known.len-n.ensures.value, binv.0),
+     omega only (known.s1-2.is),
+     omega only (known.s2-2.is),
+     h_s1_final,
+     h_s2_final)
+
+pub adler32_opt-tail-preserved {𝓁} : adler32_opt-tail-preserved-goal {𝓁}
+adler32_opt-tail-preserved known =
+    let inv = known.tail.invariant in
+    let pos = known.tail.pos in
+    let xs = known.args.buf.now in
+    let b = known.element-buf.value in
+    let s1_0 = known.args.adler % 65536 in
+    let s2_0 = (known.args.adler / 65536) % 65536 in
+    let h_take : take known.pos.result xs ≡ take pos xs ++ [ b ] =
+        ap (λ k. take k xs) known.pos.is ∙ take_next xs pos known.element-buf.is in
+    let h_s1_raw : adler_s1_raw s1_0 (take known.pos.result xs)
+        ≡ adler_s1_raw s1_0 (take pos xs) + b =
+        ap (adler_s1_raw s1_0) h_take ∙ adler_s1_append s1_0 (take pos xs) [ b ] in
+    let h_s2_raw : adler_s2_raw s1_0 s2_0 (take known.pos.result xs)
+        ≡ adler_s2_raw s1_0 s2_0 (take pos xs) + (adler_s1_raw s1_0 (take pos xs) + b) =
+        ap (adler_s2_raw s1_0 s2_0) h_take ∙ adler_s2_append s1_0 s2_0 (take pos xs) [ b ] in
+    let h_s1_mod : known.s1-2.result % BASE ≡ adler_s1_raw s1_0 (take known.pos.result xs) % BASE =
+        grind only (known.s1-2.is, inv.4, h_s1_raw) in
+    let h_s2_mod : known.s2-2.result % BASE ≡ adler_s2_raw s1_0 s2_0 (take known.pos.result xs) % BASE =
+        grind only (known.s2-2.is, known.s1-2.is, inv.4, inv.5, h_s2_raw) in
+    let h_rem : pos - known.batches.pos < 32 =
+        omega only (known.batches-test.is, known.tail-test.is, inv.0) in
+    (omega only (inv.0, known.pos.is),
+     omega only (known.tail-test.is, known.len-n.ensures.value, known.pos.is),
+     omega only (known.s1-2.is, known.ranges-buf.value, known.pos.is, inv.0, inv.2),
+     omega only (known.s2-2.is, known.s1-2.is, known.ranges-buf.value, known.pos.is, inv.0, inv.2, inv.3, h_rem),
+     h_s1_mod,
+     h_s2_mod)
+
+pub adler32_opt-returns {𝓁} : adler32_opt-returns-goal {𝓁}
+adler32_opt-returns known =
+    let inv = known.tail.invariant in
+    let h_eq : known.tail.pos ≡ length known.args.buf.now =
+        omega only (inv.1, known.tail-test.is, known.len-n.ensures.value) in
+    let h_take : take known.tail.pos known.args.buf.now ≡ known.args.buf.now =
+        ap (λ k. take k known.args.buf.now) h_eq ∙ take_all known.args.buf.now in
+    grind only (known.s1-2.is, known.s2-2.is, inv.4, inv.5, h_take)

@@ -1,0 +1,35 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge exporting verified `chromium_zlib_base` (scalar) and `chromium_zlib_opt`
+//! (AVX2 SIMD) Adler-32 and `slide_hash` kernels (Regime A, 0 LSB drift, 0 axioms).
+
+ghost { from Rattle.chromium_zlib_base.specs use adler32_spec, slide_list };
+
+#[unsafe(no_mangle)]
+pub extern "C" fn chromium_zlib_rattle_adler32_base(adler: u32, buf: &[u8]) -> u32
+    ensures { result ≡ adler32_spec adler buf.now }
+{
+    chromium_zlib_base::adler32_base(adler, buf)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn chromium_zlib_rattle_adler32_opt(adler: u32, buf: &[u8]) -> u32
+    ensures { result ≡ adler32_spec adler buf.now }
+{
+    chromium_zlib_opt::adler32_opt(adler, buf)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn chromium_zlib_rattle_slide_hash_base(table: &mut [u16], wsize: u16)
+    ensures { table.new ≡ slide_list wsize table.old }
+{
+    chromium_zlib_base::slide_hash_base(table, wsize);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn chromium_zlib_rattle_slide_hash_opt(table: &mut [u16], wsize: u16)
+    ensures { table.new ≡ slide_list wsize table.old }
+{
+    chromium_zlib_opt::slide_hash_opt(table, wsize);
+}
