@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use drop, length, take, ◌-◌, ◌≡◌, ◌≤◌
+from Rattle.chromium_zlib_base.specs use slide_list
+from Rattle.chromium_zlib_opt_avx512.crate.given use slide_hash_avx512-given
+
+abbrev pub slide_hash_avx512 {𝓁} : slide_hash_avx512-given {𝓁, _}
+slide_hash_avx512 = record {
+  ref_loop = λ known.
+      known.pos ≤ length known.args.table.old
+      × length known.table.old ≡ length known.args.table.old
+      × take known.pos known.table.old ≡ slide_list known.args.wsize (take known.pos known.args.table.old)
+      × drop known.pos known.table.old ≡ drop known.pos known.args.table.old;
+  ref_loop-measure = λ known. length known.args.table - known.pos;
+}

@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "bench_avx512",
+    o3 = True,
+    processor = "x86-64-v4+vbmi2+vnni+vpopcntdq",
+    proved = True,
+    whole_program = True,
+    deps = [
+        "//base:chromium_zlib_base",
+        "//opt:chromium_zlib_opt",
+        "//opt_avx512:chromium_zlib_opt_avx512",
+        "//opt_avx512_adler:chromium_zlib_opt_avx512_adler",
+        "@rattle//library/std",
+    ],
+)

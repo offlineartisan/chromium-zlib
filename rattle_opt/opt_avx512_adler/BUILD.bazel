@@ -1,0 +1,20 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+AVX512 = "x86-64-v4+vbmi2+vnni+vpopcntdq"
+
+rattle_library(
+    name = "chromium_zlib_opt_avx512_adler",
+    processor = AVX512,
+    deps = [
+        "//base:chromium_zlib_base",
+        "@rattle//library/std",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+rattle_test(
+    name = "chromium_zlib_opt_avx512_adler_test",
+    size = "small",
+    crate = ":chromium_zlib_opt_avx512_adler",
+    processor = AVX512,
+)

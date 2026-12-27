@@ -1,0 +1,431 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Adler32Vnni {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleAssembly.Body use
+    AreValid, Argument, Implements, passed, shared_slice, unique_slice, unsigned
+from RattleAssembly.Calls use Entry, Passed, registers_at, saved
+from RattleAssembly.Proofs.Filling use
+    IsFilled, get_or-tabulated, is_tabulated, length-tabulated, tabulated
+from RattleAssembly.Proofs.Lanes use lane-joined, lane-lane
+from RattleAssembly.Proofs.Running use Contents, From, Job, begin, job, run, stored, within
+from RattleAssembly.State use Registers, joined, lane, r10, r8, rax, rdi, rdx, rsi, size32, size8
+from RattleAssembly.Wide use byte_products
+use Rattle.chromium_zlib_opt_avx512_adler.crate.assembly as assembly
+from Rattle.chromium_zlib_opt_avx512_adler.specs use
+    W64_LIST, list_tab, quad_sum, quad_wsum, slot_bytes, slot_pref, slot_wbytes, vnni_batch_out,
+    vnni_done, vnni_loop, vnni_out_c, vnni_out_p, vnni_out_w, w64_from
+from native.Bits use bit_laws
+from native.List use get_or, length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ============================================================================
+-- Helper lemmas for W64_LIST, bounds, and vpdpbusd byte_products
+-- ============================================================================
+
+pub len_w64_from : (n : ℕ) → length (w64_from n) ≡ n
+len_w64_from zero = refl
+len_w64_from (suc n) = ap suc (len_w64_from n)
+
+pub get_or_w64_from : (n i : ℕ) → i < n → get_or (w64_from n) i 0 ≡ n - i
+get_or_w64_from zero _ h = absurd omega
+get_or_w64_from (suc n) zero _ = omega
+get_or_w64_from (suc n) (suc i) h = get_or_w64_from n i omega ∙ omega
+
+pub len_list_tab : (off n : ℕ) (f : ℕ → ℕ) → length (list_tab off n f) ≡ n
+len_list_tab _ zero _ = refl
+len_list_tab off (suc n) f = ap suc (len_list_tab (suc off) n f)
+
+pub get_or_list_tab : (off n i : ℕ) (f : ℕ → ℕ)
+    → i < n → get_or (list_tab off n f) i 0 ≡ f (off + i)
+get_or_list_tab _ zero _ _ h = absurd omega
+get_or_list_tab off (suc n) zero f _ = ap f omega
+get_or_list_tab off (suc n) (suc i) f h = get_or_list_tab (suc off) n i f omega ∙ ap f omega
+
+-- Two targeted lemmas for append.
+pub get_or_app_left : (xs ys : List ℕ) (i : ℕ) → i < length xs → get_or (xs ++ ys) i 0 ≡ get_or xs i 0
+get_or_app_left [] _ _ h = absurd omega
+get_or_app_left (_ ∷ _) _ zero _ = refl
+get_or_app_left (_ ∷ xs) ys (suc i) h = get_or_app_left xs ys i omega
+
+pub get_or_app_right : (xs ys : List ℕ) (i : ℕ) → get_or (xs ++ ys) (length xs + i) 0 ≡ get_or ys i 0
+get_or_app_right [] ys i = ap (λ m. get_or ys m 0) omega
+get_or_app_right (x ∷ xs) ys i =
+    let h : suc (length xs) + i ≡ suc (length xs + i) = omega in
+    ap (λ m. get_or (x ∷ (xs ++ ys)) m 0) h ∙ get_or_app_right xs ys i
+
+pub len_append : (xs ys : List ℕ) → length (xs ++ ys) ≡ length xs + length ys
+len_append [] _ = omega
+len_append (_ ∷ xs) ys = ap suc (len_append xs ys) ∙ omega
+
+pub slot_bytes_bound : (xs : List ℕ)
+    → ((i : ℕ) → i < length xs → get_or xs i 0 < 256)
+    → (m slot k : ℕ) → 256 * m ≤ length xs → slot < 4 → k < 16
+    → slot_bytes xs m slot k ≤ 1020 * m
+slot_bytes_bound _ _ zero _ _ _ _ _ = omega
+slot_bytes_bound xs hb (suc m) slot k hlen hs hk =
+    let ih = slot_bytes_bound xs hb m slot k omega hs hk in
+    let off = 256 * m + 64 * slot + 4 * k in
+    let b0 = hb off omega in
+    let b1 = hb (off + 1) omega in
+    let b2 = hb (off + 2) omega in
+    let b3 = hb (off + 3) omega in
+    omega only (ih, b0, b1, b2, b3)
+
+pub slot_pref_bound : (xs : List ℕ)
+    → ((i : ℕ) → i < length xs → get_or xs i 0 < 256)
+    → (m slot k : ℕ) → 256 * m ≤ length xs → slot < 4 → k < 16
+    → 2 * slot_pref xs m slot k ≤ 1020 * m * m
+slot_pref_bound _ _ zero _ _ _ _ _ = omega
+slot_pref_bound xs hb (suc m) slot k hlen hs hk =
+    let ih = slot_pref_bound xs hb m slot k omega hs hk in
+    let sb = slot_bytes_bound xs hb m slot k omega hs hk in
+    grind only (ih, sb)
+
+pub slot_wbytes_bound : (xs : List ℕ)
+    → ((i : ℕ) → i < length xs → get_or xs i 0 < 256)
+    → (m slot k : ℕ) → 256 * m ≤ length xs → slot < 4 → k < 16
+    → slot_wbytes xs m slot k ≤ 63750 * m
+slot_wbytes_bound _ _ zero _ _ _ _ _ = omega
+slot_wbytes_bound xs hb (suc m) slot k hlen hs hk =
+    let ih = slot_wbytes_bound xs hb m slot k omega hs hk in
+    let off = 256 * m + 64 * slot + 4 * k in
+    let b0 = hb off omega in
+    let b1 = hb (off + 1) omega in
+    let b2 = hb (off + 2) omega in
+    let b3 = hb (off + 3) omega in
+    grind only (ih, b0, b1, b2, b3, hk)
+
+pub lane8_of_loaded64 : (f : ℕ → ℕ) (k j : ℕ)
+    → k < 16 → j < 4 → f (4 * k + j) < 256
+    → lane size8 j (lane size32 k (joined size8 64 f)) ≡ f (4 * k + j)
+lane8_of_loaded64 f k j hk hj hb =
+    lane-lane size8 size32 4 j k (joined size8 64 f) refl hj
+    ∙ lane-joined size8 (4 * k + j) 64 f omega
+    ∙ omega only hb
+
+pub bp_ones : (f : ℕ → ℕ) (k : ℕ)
+    → k < 16
+    → f (4 * k) < 256 → f (4 * k + 1) < 256 → f (4 * k + 2) < 256 → f (4 * k + 3) < 256
+    → byte_products (lane size32 k (joined size8 64 f)) 16843009
+      ≡ f (4 * k) + f (4 * k + 1) + f (4 * k + 2) + f (4 * k + 3)
+unfolding lane
+bp_ones f k hk b0 b1 b2 b3 =
+    let h0 : 4 * k + 0 ≡ 4 * k = omega in
+    let e0 : f (4 * k + 0) ≡ f (4 * k) = ap f h0 in
+    let l0 = lane8_of_loaded64 f k 0 hk omega (rw e0 b0) in
+    let l1 = lane8_of_loaded64 f k 1 hk omega b1 in
+    let l2 = lane8_of_loaded64 f k 2 hk omega b2 in
+    let l3 = lane8_of_loaded64 f k 3 hk omega b3 in
+    rw (l0, l1, l2, l3, e0) omega
+
+pub bp_w64 : (f : ℕ → ℕ) (k : ℕ)
+    → k < 16
+    → f (4 * k) < 256 → f (4 * k + 1) < 256 → f (4 * k + 2) < 256 → f (4 * k + 3) < 256
+    → byte_products (lane size32 k (joined size8 64 f))
+        (lane size32 k (joined size8 64 (λ j. get_or W64_LIST j 0)))
+      ≡ (64 - 4 * k) * f (4 * k)
+        + (64 - 4 * k - 1) * f (4 * k + 1)
+        + (64 - 4 * k - 2) * f (4 * k + 2)
+        + (64 - 4 * k - 3) * f (4 * k + 3)
+bp_w64 f k hk b0 b1 b2 b3 =
+    let h0 : 4 * k + 0 ≡ 4 * k = omega in
+    let e0 : f (4 * k + 0) ≡ f (4 * k) = ap f h0 in
+    let l0 = lane8_of_loaded64 f k 0 hk omega (rw e0 b0) in
+    let l1 = lane8_of_loaded64 f k 1 hk omega b1 in
+    let l2 = lane8_of_loaded64 f k 2 hk omega b2 in
+    let l3 = lane8_of_loaded64 f k 3 hk omega b3 in
+    let w0 = lane8_of_loaded64 (λ j. get_or W64_LIST j 0) k 0 hk omega (rw (get_or_w64_from 64 (4 * k + 0) omega) omega)
+             ∙ get_or_w64_from 64 (4 * k + 0) omega in
+    let w1 = lane8_of_loaded64 (λ j. get_or W64_LIST j 0) k 1 hk omega (rw (get_or_w64_from 64 (4 * k + 1) omega) omega)
+             ∙ get_or_w64_from 64 (4 * k + 1) omega in
+    let w2 = lane8_of_loaded64 (λ j. get_or W64_LIST j 0) k 2 hk omega (rw (get_or_w64_from 64 (4 * k + 2) omega) omega)
+             ∙ get_or_w64_from 64 (4 * k + 2) omega in
+    let w3 = lane8_of_loaded64 (λ j. get_or W64_LIST j 0) k 3 hk omega (rw (get_or_w64_from 64 (4 * k + 3) omega) omega)
+             ∙ get_or_w64_from 64 (4 * k + 3) omega in
+    rw (l0, l1, l2, l3, e0, w0, w1, w2, w3) (grind_qf only hk)
+
+-- ============================================================================
+-- Assembly proof for `adler32_vnni_batch256`
+-- ============================================================================
+
+mod _ (buf w64 out : List ℕ) where
+  abbrev pub total_m : ℕ
+  total_m = length buf / 256
+
+  abbrev pub wanted_list : List ℕ
+  wanted_list = vnni_batch_out buf total_m
+
+  abbrev pub wanted : ℕ → ℕ
+  wanted i = get_or wanted_list i 0
+
+  abbrev pub arguments : List Argument
+  arguments = [
+      shared_slice (unsigned size8) buf,
+      shared_slice (unsigned size8) w64,
+      unique_slice (unsigned size32) out
+  ]
+
+  abbrev call : List Passed
+  call = passed arguments (tabulated 48 wanted, tt)
+
+  pub wanted_len : length wanted_list ≡ 48
+  wanted_len =
+      let lc = list_tab 0 16 (vnni_out_c buf total_m) in
+      let lp = list_tab 0 16 (vnni_out_p buf total_m) in
+      let lw = list_tab 0 16 (vnni_out_w buf total_m) in
+      len_append lc (lp ++ lw)
+      ∙ ap (λ a. a + length (lp ++ lw)) (len_list_tab 0 16 (vnni_out_c buf total_m))
+      ∙ ap (λ b. 16 + b)
+          (len_append lp lw
+           ∙ ap (λ a. a + length lw) (len_list_tab 0 16 (vnni_out_p buf total_m))
+           ∙ ap (λ b. 16 + b) (len_list_tab 0 16 (vnni_out_w buf total_m)))
+
+  pub wanted_c : (k : ℕ) → k < 16 → wanted k ≡ vnni_out_c buf total_m k
+  wanted_c k hk =
+      let c = list_tab 0 16 (vnni_out_c buf total_m) in
+      let pw = list_tab 0 16 (vnni_out_p buf total_m) ++ list_tab 0 16 (vnni_out_w buf total_m) in
+      let lc = len_list_tab 0 16 (vnni_out_c buf total_m) in
+      get_or_app_left c pw k (rw lc hk)
+      ∙ get_or_list_tab 0 16 k (vnni_out_c buf total_m) hk
+      ∙ ap (vnni_out_c buf total_m) omega
+
+  pub wanted_p : (k : ℕ) → k < 16 → wanted (16 + k) ≡ vnni_out_p buf total_m k
+  wanted_p k hk =
+      let c = list_tab 0 16 (vnni_out_c buf total_m) in
+      let p = list_tab 0 16 (vnni_out_p buf total_m) in
+      let w = list_tab 0 16 (vnni_out_w buf total_m) in
+      let lc = len_list_tab 0 16 (vnni_out_c buf total_m) in
+      let lp = len_list_tab 0 16 (vnni_out_p buf total_m) in
+      ap (λ n. get_or wanted_list (n + k) 0) (sym lc)
+      ∙ get_or_app_right c (p ++ w) k
+      ∙ get_or_app_left p w k (rw lp hk)
+      ∙ get_or_list_tab 0 16 k (vnni_out_p buf total_m) hk
+      ∙ ap (vnni_out_p buf total_m) omega
+
+  pub wanted_w : (k : ℕ) → k < 16 → wanted (32 + k) ≡ vnni_out_w buf total_m k
+  wanted_w k hk =
+      let c = list_tab 0 16 (vnni_out_c buf total_m) in
+      let p = list_tab 0 16 (vnni_out_p buf total_m) in
+      let w = list_tab 0 16 (vnni_out_w buf total_m) in
+      let pw = p ++ w in
+      let lc = len_list_tab 0 16 (vnni_out_c buf total_m) in
+      let lp = len_list_tab 0 16 (vnni_out_p buf total_m) in
+      let h32 : 32 + k ≡ length c + (16 + k) = omega only lc in
+      ap (λ n. get_or wanted_list n 0) h32
+      ∙ get_or_app_right c pw (16 + k)
+      ∙ ap (λ n. get_or pw (n + k) 0) (sym lp)
+      ∙ get_or_app_right p w k
+      ∙ get_or_list_tab 0 16 k (vnni_out_w buf total_m) hk
+      ∙ ap (vnni_out_w buf total_m) omega
+
+  pub tabulated_wanted : tabulated 48 wanted ≡ wanted_list
+  tabulated_wanted = sym (is_tabulated 48 wanted wanted_list wanted_len λ _ _. refl)
+
+  record Progress (entry : Entry) (m : ℕ) (s : Registers) (c : Contents) : Type 0 where
+    kept : saved s ≡ saved (registers_at entry)
+    registers :
+        (s.general rdi ≡ entry.general rdi)
+        × (s.general rsi ≡ length buf)
+        × (s.general r8 ≡ entry.general r8)
+        × (s.general rax ≡ 256 * m)
+        × (s.general r10 ≡ entry.general rdi + 256 * m)
+        × (m ≤ total_m)
+    has_buf : (j : ℕ) → c 0 j ≡ get_or buf j 0
+    has_ones : (k : ℕ) → k < 16 → lane size32 k (s.vector 0) ≡ 16843009
+    has_w64 : s.vector 1 ≡ joined size8 64 (λ j. get_or W64_LIST j 0)
+    lanes : (k : ℕ) → k < 16 →
+        (lane size32 k (s.vector 6) ≡ slot_bytes buf m 0 k)
+        × (lane size32 k (s.vector 7) ≡ slot_bytes buf m 1 k)
+        × (lane size32 k (s.vector 8) ≡ slot_bytes buf m 2 k)
+        × (lane size32 k (s.vector 9) ≡ slot_bytes buf m 3 k)
+        × (lane size32 k (s.vector 4) ≡ slot_pref buf m 0 k + slot_pref buf m 2 k)
+        × (lane size32 k (s.vector 5) ≡ slot_pref buf m 1 k + slot_pref buf m 3 k)
+        × (lane size32 k (s.vector 2) ≡ slot_wbytes buf m 0 k + slot_wbytes buf m 2 k)
+        × (lane size32 k (s.vector 3) ≡ slot_wbytes buf m 1 k + slot_wbytes buf m 3 k)
+
+  mod _ (valid : AreValid arguments)
+      (reqs : (length buf % 256 ≡ 0) × (length buf ≤ 65536) × (w64 ≡ W64_LIST) × (length out ≡ 48))
+      (entry : Entry)
+      (bounds : (entry.general rdi + length buf < 2 ^ 64)
+        × (entry.general rdx + length w64 < 2 ^ 64)
+        × (entry.general r8 + 4 * length out < 2 ^ 64)) where
+    abbrev this : Job
+    this = job (assembly.adler32_vnni_batch256-body {𝓁}).code call none entry
+
+    hb : (i : ℕ) → i < length buf → get_or buf i 0 < 256
+    hb = valid.0.1
+
+    at_done : (s : Registers) (c : Contents)
+        → Progress entry total_m s c
+        → From this vnni_done s c
+    unfolding stored
+    at_done s c now =
+        let registers = now.registers in
+        run (
+          within 2 0 omega (
+            within 2 16 omega (
+              within 2 32 omega (
+                (now.kept, tt,
+                  (λ j hj.
+                    let b0 : (k : ℕ) → k < 16 → slot_bytes buf total_m 0 k ≤ 261120 =
+                        λ k hk. omega only (slot_bytes_bound buf hb total_m 0 k omega omega hk, reqs.1) in
+                    let b1 : (k : ℕ) → k < 16 → slot_bytes buf total_m 1 k ≤ 261120 =
+                        λ k hk. omega only (slot_bytes_bound buf hb total_m 1 k omega omega hk, reqs.1) in
+                    let b2 : (k : ℕ) → k < 16 → slot_bytes buf total_m 2 k ≤ 261120 =
+                        λ k hk. omega only (slot_bytes_bound buf hb total_m 2 k omega omega hk, reqs.1) in
+                    let b3 : (k : ℕ) → k < 16 → slot_bytes buf total_m 3 k ≤ 261120 =
+                        λ k hk. omega only (slot_bytes_bound buf hb total_m 3 k omega omega hk, reqs.1) in
+                    let p0 : (k : ℕ) → k < 16 → 2 * slot_pref buf total_m 0 k ≤ 1020 * 256 * 256 =
+                        λ k hk. grind only (slot_pref_bound buf hb total_m 0 k omega omega hk, reqs.1) in
+                    let p1 : (k : ℕ) → k < 16 → 2 * slot_pref buf total_m 1 k ≤ 1020 * 256 * 256 =
+                        λ k hk. grind only (slot_pref_bound buf hb total_m 1 k omega omega hk, reqs.1) in
+                    let p2 : (k : ℕ) → k < 16 → 2 * slot_pref buf total_m 2 k ≤ 1020 * 256 * 256 =
+                        λ k hk. grind only (slot_pref_bound buf hb total_m 2 k omega omega hk, reqs.1) in
+                    let p3 : (k : ℕ) → k < 16 → 2 * slot_pref buf total_m 3 k ≤ 1020 * 256 * 256 =
+                        λ k hk. grind only (slot_pref_bound buf hb total_m 3 k omega omega hk, reqs.1) in
+                    let w0 : (k : ℕ) → k < 16 → slot_wbytes buf total_m 0 k ≤ 63750 * 256 =
+                        λ k hk. omega only (slot_wbytes_bound buf hb total_m 0 k omega omega hk, reqs.1) in
+                    let w1 : (k : ℕ) → k < 16 → slot_wbytes buf total_m 1 k ≤ 63750 * 256 =
+                        λ k hk. omega only (slot_wbytes_bound buf hb total_m 1 k omega omega hk, reqs.1) in
+                    let w2 : (k : ℕ) → k < 16 → slot_wbytes buf total_m 2 k ≤ 63750 * 256 =
+                        λ k hk. omega only (slot_wbytes_bound buf hb total_m 2 k omega omega hk, reqs.1) in
+                    let w3 : (k : ℕ) → k < 16 → slot_wbytes buf total_m 3 k ≤ 63750 * 256 =
+                        λ k hk. omega only (slot_wbytes_bound buf hb total_m 3 k omega omega hk, reqs.1) in
+                    let hj48 : j < 48 = omega only (hj, reqs.3) in
+                    let stored_eq : stored size32 32 16 _ (stored size32 16 16 _ (stored size32 0 16 _ (c 2))) j ≡ wanted j =
+                        grind (lane-joined, now.lanes, b0, b1, b2, b3, p0, p1, p2, p3, w0, w1, w2, w3,
+                               wanted_c, wanted_p, wanted_w, bit_laws, hj48) in
+                    stored_eq ∙ sym (get_or-tabulated 48 wanted j hj48),
+                  tt))))))
+
+    by_chunks : (left m : ℕ) (s : Registers) (c : Contents)
+        → total_m < m + left
+        → Progress entry m s c
+        → From this vnni_loop s c
+    by_chunks zero m s c is_enough now = absurd (omega now.registers)
+    by_chunks (suc left) m s c is_enough now =
+        let registers = now.registers in
+        run
+          (λ is_done.
+              let heq : m ≡ total_m = grind_qf in
+              at_done _ c (rw (sym heq) (record {
+                kept = now.kept;
+                registers = now.registers;
+                has_buf = now.has_buf;
+                has_ones = now.has_ones;
+                has_w64 = now.has_w64;
+                lanes = now.lanes;
+              })),
+            λ has_more.
+              let fits : 256 * suc m ≤ length buf = grind_qf in
+              within 0 (256 * m) omega (
+                within 0 (256 * m + 64) omega (
+                  within 0 (256 * m + 128) omega (
+                    within 0 (256 * m + 192) omega (
+                      by_chunks left (suc m) _ c omega (record {
+                        kept = now.kept;
+                        registers = omega only (registers, fits, bounds.0);
+                        has_buf = now.has_buf;
+                        has_ones = now.has_ones;
+                        has_w64 = now.has_w64;
+                        lanes = λ k hk.
+                          let ln = now.lanes k hk in
+                          let o0 = 256 * m + 4 * k in
+                          let o1 = 256 * m + 64 + 4 * k in
+                          let o2 = 256 * m + 128 + 4 * k in
+                          let o3 = 256 * m + 192 + 4 * k in
+                          let f0 : ℕ → ℕ = λ j. get_or buf (256 * m + j) 0 in
+                          let f1 : ℕ → ℕ = λ j. get_or buf (256 * m + 64 + j) 0 in
+                          let f2 : ℕ → ℕ = λ j. get_or buf (256 * m + 128 + j) 0 in
+                          let f3 : ℕ → ℕ = λ j. get_or buf (256 * m + 192 + j) 0 in
+                          let ones_0 = bp_ones f0 k hk (hb _ omega) (hb _ omega) (hb _ omega) (hb _ omega) in
+                          let ones_1 = bp_ones f1 k hk (hb _ omega) (hb _ omega) (hb _ omega) (hb _ omega) in
+                          let ones_2 = bp_ones f2 k hk (hb _ omega) (hb _ omega) (hb _ omega) (hb _ omega) in
+                          let ones_3 = bp_ones f3 k hk (hb _ omega) (hb _ omega) (hb _ omega) (hb _ omega) in
+                          let w64_0 = bp_w64 f0 k hk (hb _ omega) (hb _ omega) (hb _ omega) (hb _ omega) in
+                          let w64_1 = bp_w64 f1 k hk (hb _ omega) (hb _ omega) (hb _ omega) (hb _ omega) in
+                          let w64_2 = bp_w64 f2 k hk (hb _ omega) (hb _ omega) (hb _ omega) (hb _ omega) in
+                          let w64_3 = bp_w64 f3 k hk (hb _ omega) (hb _ omega) (hb _ omega) (hb _ omega) in
+                          let sb0 = slot_bytes_bound buf hb (suc m) 0 k fits omega hk in
+                          let sb1 = slot_bytes_bound buf hb (suc m) 1 k fits omega hk in
+                          let sb2 = slot_bytes_bound buf hb (suc m) 2 k fits omega hk in
+                          let sb3 = slot_bytes_bound buf hb (suc m) 3 k fits omega hk in
+                          let sp0 = slot_pref_bound buf hb (suc m) 0 k fits omega hk in
+                          let sp1 = slot_pref_bound buf hb (suc m) 1 k fits omega hk in
+                          let sp2 = slot_pref_bound buf hb (suc m) 2 k fits omega hk in
+                          let sp3 = slot_pref_bound buf hb (suc m) 3 k fits omega hk in
+                          let sw0 = slot_wbytes_bound buf hb (suc m) 0 k fits omega hk in
+                          let sw1 = slot_wbytes_bound buf hb (suc m) 1 k fits omega hk in
+                          let sw2 = slot_wbytes_bound buf hb (suc m) 2 k fits omega hk in
+                          let sw3 = slot_wbytes_bound buf hb (suc m) 3 k fits omega hk in
+                          simp (lane-joined, now.has_ones k hk, now.has_w64, now.has_buf)
+                            (rw (ones_0, ones_1, ones_2, ones_3, w64_0, w64_1, w64_2, w64_3)
+                              (grind only (ln, sb0, sb1, sb2, sb3, sp0, sp1, sp2, sp3,
+                                           sw0, sw1, sw2, sw3, fits, reqs.1)));
+                      }))))))
+
+  pub implements :
+      AreValid arguments
+      → (length buf % 256 ≡ 0) × (length buf ≤ 65536) × (w64 ≡ W64_LIST) × (length out ≡ 48)
+      → Implements (assembly.adler32_vnni_batch256-body {𝓁}) arguments none
+          λ _ left. left.0 ≡ vnni_batch_out buf (length buf / 256)
+  implements valid reqs = record {
+    result = tt;
+    left = (tabulated 48 wanted, tt);
+    is_valid =
+        (tt, ((length-tabulated 48 wanted ∙ sym reqs.3,
+          λ i hi.
+            let hi48 : i < 48 = omega only (hi, reqs.3) in
+            let b0 : (k : ℕ) → k < 16 → slot_bytes buf total_m 0 k ≤ 261120 =
+                λ k hk. omega only (slot_bytes_bound buf valid.0.1 total_m 0 k omega omega hk, reqs.1) in
+            let b1 : (k : ℕ) → k < 16 → slot_bytes buf total_m 1 k ≤ 261120 =
+                λ k hk. omega only (slot_bytes_bound buf valid.0.1 total_m 1 k omega omega hk, reqs.1) in
+            let b2 : (k : ℕ) → k < 16 → slot_bytes buf total_m 2 k ≤ 261120 =
+                λ k hk. omega only (slot_bytes_bound buf valid.0.1 total_m 2 k omega omega hk, reqs.1) in
+            let b3 : (k : ℕ) → k < 16 → slot_bytes buf total_m 3 k ≤ 261120 =
+                λ k hk. omega only (slot_bytes_bound buf valid.0.1 total_m 3 k omega omega hk, reqs.1) in
+            let p0 : (k : ℕ) → k < 16 → 2 * slot_pref buf total_m 0 k ≤ 1020 * 256 * 256 =
+                λ k hk. grind only (slot_pref_bound buf valid.0.1 total_m 0 k omega omega hk, reqs.1) in
+            let p1 : (k : ℕ) → k < 16 → 2 * slot_pref buf total_m 1 k ≤ 1020 * 256 * 256 =
+                λ k hk. grind only (slot_pref_bound buf valid.0.1 total_m 1 k omega omega hk, reqs.1) in
+            let p2 : (k : ℕ) → k < 16 → 2 * slot_pref buf total_m 2 k ≤ 1020 * 256 * 256 =
+                λ k hk. grind only (slot_pref_bound buf valid.0.1 total_m 2 k omega omega hk, reqs.1) in
+            let p3 : (k : ℕ) → k < 16 → 2 * slot_pref buf total_m 3 k ≤ 1020 * 256 * 256 =
+                λ k hk. grind only (slot_pref_bound buf valid.0.1 total_m 3 k omega omega hk, reqs.1) in
+            let w0 : (k : ℕ) → k < 16 → slot_wbytes buf total_m 0 k ≤ 63750 * 256 =
+                λ k hk. omega only (slot_wbytes_bound buf valid.0.1 total_m 0 k omega omega hk, reqs.1) in
+            let w1 : (k : ℕ) → k < 16 → slot_wbytes buf total_m 1 k ≤ 63750 * 256 =
+                λ k hk. omega only (slot_wbytes_bound buf valid.0.1 total_m 1 k omega omega hk, reqs.1) in
+            let w2 : (k : ℕ) → k < 16 → slot_wbytes buf total_m 2 k ≤ 63750 * 256 =
+                λ k hk. omega only (slot_wbytes_bound buf valid.0.1 total_m 2 k omega omega hk, reqs.1) in
+            let w3 : (k : ℕ) → k < 16 → slot_wbytes buf total_m 3 k ≤ 63750 * 256 =
+                λ k hk. omega only (slot_wbytes_bound buf valid.0.1 total_m 3 k omega omega hk, reqs.1) in
+            let c_i : i < 16 → wanted i ≡ vnni_out_c buf total_m i = wanted_c i in
+            let p_i : 16 ≤ i → i < 32 → wanted i ≡ vnni_out_p buf total_m (i - 16) =
+                λ h1 h2.
+                  let heq : i ≡ 16 + (i - 16) = omega only h1 in
+                  ap wanted heq ∙ wanted_p (i - 16) (omega only (h1, h2)) in
+            let w_i : 32 ≤ i → i < 48 → wanted i ≡ vnni_out_w buf total_m (i - 32) =
+                λ h1 h2.
+                  let heq : i ≡ 32 + (i - 32) = omega only h1 in
+                  ap wanted heq ∙ wanted_w (i - 32) (omega only (h1, h2)) in
+            rw (get_or-tabulated 48 wanted i hi48)
+              (grind only (c_i, p_i, w_i, b0, b1, b2, b3, p0, p1, p2, p3, w0, w1, w2, w3, hi48))), tt));
+    is_allowed = tabulated_wanted;
+    is_only = λ _ others _ eq. (refl, λ i. ((eq ∙ sym tabulated_wanted) i, tt));
+    computes = begin omega λ entry known.
+        let passes = known.passes in
+        let h_len_w64 : length w64 ≡ 64 = ap length reqs.2 ∙ len_w64_from 64 in
+        within 1 0 (omega h_len_w64) (
+          by_chunks valid reqs entry omega (suc total_m) 0 _ _ omega (record {
+            kept = refl;
+            registers = omega;
+            has_buf = λ _. refl;
+            has_ones = λ k hk. simp lane-joined omega;
+            has_w64 = grind only reqs.2;
+            lanes = λ k hk. simp lane-joined (grind only bit_laws);
+          }));
+  }

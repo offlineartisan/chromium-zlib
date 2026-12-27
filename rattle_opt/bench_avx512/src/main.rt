@@ -1,0 +1,235 @@
+#![targets("x86_64-linux")]
+
+//! Proved AVX-512 verdict benchmark and parity harness for `chromium-zlib` Rattle kernels.
+//! Compiles with `proved = True`, `o3 = True`, `whole_program = True`, 0 axioms,
+//! targeting `x86-64-v4+vbmi2+vnni+vpopcntdq` so the proved `asm fn` machine code
+//! (`vpsubusw zmm` and `vpdpbusd zmm`) runs directly on the CPU.
+
+use chromium_zlib_base::{adler32_base, slide_hash_base};
+use chromium_zlib_opt::{adler32_opt, slide_hash_opt};
+use chromium_zlib_opt_avx512::slide_hash_avx512;
+use chromium_zlib_opt_avx512_adler::adler32_avx512_vnni;
+use std::time::Instant;
+
+#[partial]
+fn sort_u64_9(a: &mut [u64; 9]) {
+    let mut i: usize = 0;
+    while i < 9 {
+        let mut j: usize = i.wrapping_add(1);
+        while j < 9 {
+            if a[j] < a[i] {
+                let tmp = a[i];
+                a[i] = a[j];
+                a[j] = tmp;
+            }
+            j = j.wrapping_add(1);
+        }
+        i = i.wrapping_add(1);
+    }
+}
+
+#[partial]
+#[unconfined]
+fn bench_adler(name: &str, buf: &[u8], size: usize, iters: usize, use_avx512: bool) {
+    if size > buf.len() || iters == 0 {
+        return;
+    }
+    let slice = &buf[0..size];
+
+    // Warmup
+    let mut sink: u32 = 1;
+    let mut w: usize = 0;
+    while w < 8 {
+        sink = if use_avx512 {
+            adler32_avx512_vnni(sink, slice)
+        } else {
+            adler32_opt(sink, slice)
+        };
+        w = w.wrapping_add(1);
+    }
+
+    let mut samples: [u64; 9] = [0; 9];
+    let mut t: usize = 0;
+    while t < 9 {
+        let start = Instant::now();
+        let mut k: usize = 0;
+        while k < iters {
+            sink = if use_avx512 {
+                adler32_avx512_vnni(sink, slice)
+            } else {
+                adler32_opt(sink, slice)
+            };
+            k = k.wrapping_add(1);
+        }
+        let elapsed = (start.elapsed().as_nanos() % 18446744073709551616) as u64;
+        samples[t] = elapsed;
+        t = t.wrapping_add(1);
+    }
+    sort_u64_9(&mut samples);
+    let med_ns = samples[4];
+    let ns_x10 = (med_ns.wrapping_mul(10)).checked_div(iters as u64).unwrap_or(0);
+    let total_bytes = (size as u64).wrapping_mul(iters as u64);
+    let gbs_x100 = (total_bytes.wrapping_mul(100)).checked_div(med_ns).unwrap_or(0);
+    println!(
+        "{}\tsize={}\titers={}\tmed_ns={}\tns_per_call={}.{}\tGB_s={}.{:02}\tsink={}",
+        name,
+        size,
+        iters,
+        med_ns,
+        ns_x10 / 10,
+        ns_x10 % 10,
+        gbs_x100 / 100,
+        gbs_x100 % 100,
+        sink
+    );
+}
+
+#[partial]
+#[unconfined]
+fn bench_slide(name: &str, src: &[u16], iters: usize, use_avx512: bool) {
+    if iters == 0 {
+        return;
+    }
+    let mut tbl: Vec<u16> = Vec::with_capacity(src.len());
+    let mut i: usize = 0;
+    while i < src.len() {
+        tbl.push(src[i]);
+        i = i.wrapping_add(1);
+    }
+
+    let mut w: usize = 0;
+    while w < 16 {
+        if use_avx512 {
+            slide_hash_avx512(&mut tbl, 32768);
+        } else {
+            slide_hash_opt(&mut tbl, 32768);
+        }
+        w = w.wrapping_add(1);
+    }
+
+    let mut samples: [u64; 9] = [0; 9];
+    let mut t: usize = 0;
+    while t < 9 {
+        let tbl_slice: &mut [u16] = &mut tbl;
+        let mut idx: usize = 0;
+        while idx < src.len() && idx < tbl_slice.len() {
+            tbl_slice[idx] = src[idx];
+            idx = idx.wrapping_add(1);
+        }
+        let start = Instant::now();
+        let mut k: usize = 0;
+        while k < iters {
+            if use_avx512 {
+                slide_hash_avx512(&mut tbl, 32768);
+            } else {
+                slide_hash_opt(&mut tbl, 32768);
+            }
+            k = k.wrapping_add(1);
+        }
+        samples[t] = (start.elapsed().as_nanos() % 18446744073709551616) as u64;
+        t = t.wrapping_add(1);
+    }
+    sort_u64_9(&mut samples);
+    let med_ns = samples[4];
+    let ns_x10 = (med_ns.wrapping_mul(10)).checked_div(iters as u64).unwrap_or(0);
+    let bytes = (src.len() as u64).wrapping_mul(2).wrapping_mul(iters as u64);
+    let gbs_x100 = (bytes.wrapping_mul(100)).checked_div(med_ns).unwrap_or(0);
+    let check = if !tbl.is_empty() { tbl[0] } else { 0 };
+    println!(
+        "{}\tentries={}\titers={}\tmed_ns={}\tns_per_call={}.{}\tGB_s_arr={}.{:02}\tcheck={}",
+        name,
+        src.len(),
+        iters,
+        med_ns,
+        ns_x10 / 10,
+        ns_x10 % 10,
+        gbs_x100 / 100,
+        gbs_x100 % 100,
+        check
+    );
+}
+
+#[partial]
+#[unconfined]
+fn main() {
+    // 1. Allocate 16 MiB pseudo-random buffer
+    let max_len: usize = 16 * 1024 * 1024;
+    let mut buf: Vec<u8> = Vec::with_capacity(max_len);
+    let mut state: u32 = 0x12345678;
+    let mut i: usize = 0;
+    while i < max_len {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        buf.push((state >> 24) as u8);
+        i = i.wrapping_add(1);
+    }
+
+    // 2. Runtime parity verification: AVX-512 VNNI & AVX2 vs base across edge lengths + all-0xFF
+    let lens: [usize; 14] = [0, 1, 31, 32, 63, 64, 255, 256, 257, 511, 512, 520, 4096, 65792];
+    let mut li: usize = 0;
+    while li < 14 {
+        let sz = lens[li];
+        if sz <= buf.len() {
+            let b = adler32_base(1, &buf[0..sz]);
+            let v = adler32_avx512_vnni(1, &buf[0..sz]);
+            let o = adler32_opt(1, &buf[0..sz]);
+            if b != v || b != o {
+                println!("PARITY_FAIL_ADLER sz={} base={} avx512={} opt={}", sz, b, v, o);
+                return;
+            }
+        }
+        li = li.wrapping_add(1);
+    }
+    let ff: Vec<u8> = vec![255u8; 65792];
+    if adler32_base(0xfff0fff0, &ff) != adler32_avx512_vnni(0xfff0fff0, &ff) {
+        println!("PARITY_FAIL_FF");
+        return;
+    }
+
+    // Slide-hash 65536-entry (128 KiB) parity check
+    let mut tbl_src: Vec<u16> = Vec::with_capacity(65536);
+    let mut si: usize = 0;
+    while si < 65536 {
+        tbl_src.push(((si.wrapping_mul(40503)) & 0xffff) as u16);
+        si = si.wrapping_add(1);
+    }
+    let mut t_base = tbl_src.clone();
+    let mut t_avx512 = tbl_src.clone();
+    let mut t_opt = tbl_src.clone();
+    slide_hash_base(&mut t_base, 32768);
+    slide_hash_avx512(&mut t_avx512, 32768);
+    slide_hash_opt(&mut t_opt, 32768);
+    let s_base: &[u16] = &t_base;
+    let s_avx512: &[u16] = &t_avx512;
+    let s_opt: &[u16] = &t_opt;
+    let mut ci: usize = 0;
+    while ci < 65536 && ci < s_base.len() && ci < s_avx512.len() && ci < s_opt.len() {
+        if s_base[ci] != s_avx512[ci] || s_base[ci] != s_opt[ci] {
+            println!("PARITY_FAIL_SLIDE idx={}", ci);
+            return;
+        }
+        ci = ci.wrapping_add(1);
+    }
+    println!("PARITY_OK adler32=15/15 slide_hash=65536/65536");
+
+    // 3. Benchmark all 10 Adler-32 sizes
+    let sizes: [usize; 10] = [
+        32, 64, 256, 1024, 4096, 16384, 65536, 262144, 1048576, 16777216,
+    ];
+    let iters: [usize; 10] = [
+        200000, 200000, 100000, 50000, 20000, 10000, 4000, 1000, 256, 16,
+    ];
+    let mut bi: usize = 0;
+    while bi < 10 {
+        bench_adler("rattle_avx512_vnni", &buf, sizes[bi], iters[bi], true);
+        bi = bi.wrapping_add(1);
+    }
+    let mut bi2: usize = 0;
+    while bi2 < 10 {
+        bench_adler("rattle_avx2_opt", &buf, sizes[bi2], iters[bi2], false);
+        bi2 = bi2.wrapping_add(1);
+    }
+
+    // 4. Benchmark slide_hash (65536 u16 = 128 KiB)
+    bench_slide("rattle_slide_avx512", &tbl_src, 5000, true);
+    bench_slide("rattle_slide_avx2", &tbl_src, 5000, false);
+}

@@ -1,0 +1,85 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+mod SlideHashAvx512
+
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+    Some, [], drop, inl, inr, length, take, ℕ, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from native.List use get_elem?, lengths, set
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+from Rattle.chromium_zlib_base.specs use
+    drop_head_elem, drop_set, map_append, slide_elem, slide_list, take_all, take_set
+use Rattle.chromium_zlib_opt_avx512.crate.assembly as assembly
+from Rattle.chromium_zlib_opt_avx512.crate.needs use
+    slide_hash_avx512-ref_loop-preserved-goal, slide_hash_avx512-returns-goal
+
+pub ruleset default_tactic = (
+    with_elements,
+    with_lists,
+    append-nil,
+    append_assoc,
+    take_all,
+    map_append
+)
+
+pub slide_hash_avx512-asm-by_hand {𝓁} : assembly.slide_hash_avx512 {𝓁}
+slide_hash_avx512-asm-by_hand _ table wsize valid _ =
+    SlideHashAvx512.implements {𝓁} table.old wsize valid
+
+pub slide_hash_avx512-ref_loop-preserved {𝓁} : slide_hash_avx512-ref_loop-preserved-goal {𝓁}
+slide_hash_avx512-ref_loop-preserved known =
+    let inv = known.ref_loop.invariant in
+    let i = known.ref_loop.pos in
+    let w = known.args.wsize in
+    let cur = known.ref_loop.table in
+    let orig = known.args.table.old in
+    let m = known.element-table.value in
+    let v = known.if-m-wsize.value in
+    let h_val : v ≡ m - w =
+        elim known.if-m-wsize.branch [
+          inl way ↦ way.value-is
+        | inr way ↦ omega only (way.if-m-wsize.is, way.value-is)
+        ] in
+    let h_elem_orig : get_elem? orig i ≡ Some m =
+        sym (drop_head_elem orig i)
+        ∙ ap (λ l. get_elem? l 0) (sym inv.3)
+        ∙ drop_head_elem cur i
+        ∙ known.element-table.is in
+    let h_suc : known.pos.result ≡ suc i = omega only (known.pos.is) in
+    let h_lt_cur : i < length cur =
+        omega only (known.ref_loop-test.is, known.len-n.ensures.value, inv.1) in
+    let h_take_set : take known.pos.result (set cur i v) ≡ take i cur ++ [ v ] =
+        ap (λ k. take k (set cur i v)) h_suc ∙ take_set cur i v h_lt_cur in
+    let h_take_orig : take known.pos.result orig ≡ take i orig ++ [ m ] =
+        ap (λ k. take k orig) known.pos.is ∙ take_next orig i h_elem_orig in
+    let h_prefix : take known.pos.result (set cur i v) ≡ slide_list w (take known.pos.result orig) =
+        h_take_set
+        ∙ ap (λ t. t ++ [ v ]) inv.2
+        ∙ ap (λ x. slide_list w (take i orig) ++ [ x ]) h_val
+        ∙ sym (map_append (slide_elem w) (take i orig) [ m ])
+        ∙ ap (slide_list w) (sym h_take_orig) in
+    let h_drop_1 : drop known.pos.result (set cur i v) ≡ drop (suc i) cur =
+        ap (λ k. drop k (set cur i v)) h_suc ∙ drop_set cur i v in
+    let h_drop_2 : drop (suc i) cur ≡ drop (suc i) orig =
+        grind only (inv.3, drop_next cur i known.element-table.is, drop_next orig i h_elem_orig) in
+    let h_drop : drop known.pos.result (set cur i v) ≡ drop known.pos.result orig =
+        h_drop_1 ∙ h_drop_2 ∙ ap (λ k. drop k orig) (sym h_suc) in
+    (omega only (known.ref_loop-test.is, known.len-n.ensures.value, known.pos.is),
+     grind only (lengths, inv.1),
+     h_prefix,
+     h_drop)
+
+pub slide_hash_avx512-returns {𝓁} : slide_hash_avx512-returns-goal {𝓁}
+slide_hash_avx512-returns known =
+    let inv = known.ref_loop.invariant in
+    let h_eq : known.ref_loop.pos ≡ length known.args.table.old =
+        omega only (inv.0, known.ref_loop-test.is, known.len-n.ensures.value) in
+    let h_take_t : take known.ref_loop.pos known.ref_loop.table ≡ known.ref_loop.table =
+        ap (λ k. take k known.ref_loop.table) (h_eq ∙ sym inv.1) ∙ take_all known.ref_loop.table in
+    let h_take_o : take known.ref_loop.pos known.args.table.old ≡ known.args.table.old =
+        ap (λ k. take k known.args.table.old) h_eq ∙ take_all known.args.table.old in
+    known.end-table ∙ sym h_take_t ∙ inv.2 ∙ ap (slide_list known.args.wsize) h_take_o

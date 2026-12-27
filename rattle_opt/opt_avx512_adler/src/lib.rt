@@ -1,0 +1,227 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Verified 4x-unrolled (256 B/iter) AVX-512 VNNI (`vpdpbusd`) Adler-32 kernel,
+//! proved mathematically equivalent to `adler32_spec` under Regime A (0 LSB drift, 0 axioms).
+
+use chromium_zlib_base::ADLER_BASE;
+
+ghost { from Rattle.chromium_zlib_base.specs use adler32_spec };
+ghost {
+    from Rattle.chromium_zlib_opt_avx512_adler.specs use
+        W64_LIST, vnni_batch_out, vnni_done, vnni_loop
+};
+ghost {
+    from RattleAssembly.Mnemonics use
+        add, at, cmp, imm, jae, jmp, label, machine_code, mov, r10, r11d, r8, rax, rdi, rdx, ret,
+        rsi, vmovdqu32, vpaddd, vpbroadcastd, vpdpbusd, vpslld, vpxord, vzeroupper, zmm0, zmm1,
+        zmm10, zmm11, zmm12, zmm13, zmm14, zmm15, zmm2, zmm3, zmm4, zmm5, zmm6, zmm7, zmm8, zmm9
+};
+
+pub const VNNI_MAX_BATCH_BYTES: usize = 65536; // 256 * 256 bytes
+
+/// 4x-unrolled (256 B/iter) AVX-512 VNNI `vpdpbusd` batch accumulator.
+/// Processes `buf` (multiple of 256 bytes, <= 65536 bytes) in 19 instructions per 256 B
+/// and writes 3 x 16-lane `u32` vectors `(c_sum, p_sum, w_sum)` into `out[0..48]`.
+#[total]
+asm fn adler32_vnni_batch256(buf: &[u8], w64: &[u8], out: &mut [u32])
+    requires {
+        (length buf.now % 256 ≡ 0)
+        × (length buf.now ≤ 65536)
+        × (w64.now ≡ W64_LIST)
+        × (length out.old ≡ 48)
+    }
+    ensures {
+        out.new ≡ vnni_batch_out buf.now (length buf.now / 256)
+    }
+    for "x86-64-v4+vbmi2+vnni+vpopcntdq" {
+        machine_code [
+            -- rdi=buf.ptr, rsi=buf.len, rdx=w64.ptr, rcx=w64.len, r8=out.ptr, r9=out.len
+            mov r11d (imm 16843009),
+            vpbroadcastd zmm0 r11d,
+            vmovdqu32 zmm1 (at rdx 0),
+            vpxord zmm2 zmm2 zmm2,
+            vpxord zmm3 zmm3 zmm3,
+            vpxord zmm4 zmm4 zmm4,
+            vpxord zmm5 zmm5 zmm5,
+            vpxord zmm6 zmm6 zmm6,
+            vpxord zmm7 zmm7 zmm7,
+            vpxord zmm8 zmm8 zmm8,
+            vpxord zmm9 zmm9 zmm9,
+            mov rax (imm 0),
+            mov r10 rdi,
+            label vnni_loop,
+            cmp rax rsi,
+            jae vnni_done,
+            vmovdqu32 zmm10 (at r10 0),
+            vmovdqu32 zmm11 (at r10 64),
+            vmovdqu32 zmm12 (at r10 128),
+            vmovdqu32 zmm13 (at r10 192),
+            vpaddd zmm14 zmm6 zmm8,
+            vpaddd zmm4 zmm4 zmm14,
+            vpaddd zmm15 zmm7 zmm9,
+            vpaddd zmm5 zmm5 zmm15,
+            vpdpbusd zmm6 zmm10 zmm0,
+            vpdpbusd zmm2 zmm10 zmm1,
+            vpdpbusd zmm7 zmm11 zmm0,
+            vpdpbusd zmm3 zmm11 zmm1,
+            vpdpbusd zmm8 zmm12 zmm0,
+            vpdpbusd zmm2 zmm12 zmm1,
+            vpdpbusd zmm9 zmm13 zmm0,
+            vpdpbusd zmm3 zmm13 zmm1,
+            add r10 (imm 256),
+            add rax (imm 256),
+            jmp vnni_loop,
+            label vnni_done,
+            vpaddd zmm14 zmm6 zmm7,
+            vpaddd zmm15 zmm8 zmm9,
+            vpaddd zmm15 zmm14 zmm15,
+            vpaddd zmm4 zmm4 zmm5,
+            vpaddd zmm10 zmm14 zmm14,
+            vpaddd zmm11 zmm6 zmm8,
+            vpaddd zmm10 zmm10 zmm11,
+            vpslld zmm10 zmm10 6,
+            vpaddd zmm2 zmm2 zmm3,
+            vpaddd zmm2 zmm2 zmm10,
+            vmovdqu32 (at r8 0) zmm15,
+            vmovdqu32 (at r8 64) zmm4,
+            vmovdqu32 (at r8 128) zmm2,
+            vzeroupper,
+            ret
+        ]
+    }
+{
+    let m = buf.len() / 256;
+    let mut k: usize = 0;
+    'ref_lanes: while k < 16 {
+        let mut c0: u64 = 0;
+        let mut c1: u64 = 0;
+        let mut c2: u64 = 0;
+        let mut c3: u64 = 0;
+        let mut p0: u64 = 0;
+        let mut p1: u64 = 0;
+        let mut w0: u64 = 0;
+        let mut w1: u64 = 0;
+        let wt: u64 = (64 - 4 * k) as u64;
+
+        let mut t: usize = 0;
+        'ref_chunks: while t < m {
+            p0 = p0 + c0 + c2;
+            p1 = p1 + c1 + c3;
+
+            let base = t * 256;
+            let o0 = base + 4 * k;
+            let o1 = base + 64 + 4 * k;
+            let o2 = base + 128 + 4 * k;
+            let o3 = base + 192 + 4 * k;
+
+            let q0 = (buf[o0] as u64) + (buf[o0 + 1] as u64) + (buf[o0 + 2] as u64) + (buf[o0 + 3] as u64);
+            let q1 = (buf[o1] as u64) + (buf[o1 + 1] as u64) + (buf[o1 + 2] as u64) + (buf[o1 + 3] as u64);
+            let q2 = (buf[o2] as u64) + (buf[o2 + 1] as u64) + (buf[o2 + 2] as u64) + (buf[o2 + 3] as u64);
+            let q3 = (buf[o3] as u64) + (buf[o3 + 1] as u64) + (buf[o3 + 2] as u64) + (buf[o3 + 3] as u64);
+
+            let qw0 = wt * (buf[o0] as u64) + (wt - 1) * (buf[o0 + 1] as u64)
+                    + (wt - 2) * (buf[o0 + 2] as u64) + (wt - 3) * (buf[o0 + 3] as u64);
+            let qw1 = wt * (buf[o1] as u64) + (wt - 1) * (buf[o1 + 1] as u64)
+                    + (wt - 2) * (buf[o1 + 2] as u64) + (wt - 3) * (buf[o1 + 3] as u64);
+            let qw2 = wt * (buf[o2] as u64) + (wt - 1) * (buf[o2 + 1] as u64)
+                    + (wt - 2) * (buf[o2 + 2] as u64) + (wt - 3) * (buf[o2 + 3] as u64);
+            let qw3 = wt * (buf[o3] as u64) + (wt - 1) * (buf[o3 + 1] as u64)
+                    + (wt - 2) * (buf[o3 + 2] as u64) + (wt - 3) * (buf[o3 + 3] as u64);
+
+            c0 = c0 + q0;
+            c1 = c1 + q1;
+            c2 = c2 + q2;
+            c3 = c3 + q3;
+            w0 = w0 + qw0 + qw2;
+            w1 = w1 + qw1 + qw3;
+            t += 1;
+        }
+
+        let c01 = c0 + c1;
+        let oc = c01 + c2 + c3;
+        let op = p0 + p1;
+        let ow = w0 + w1 + 64 * (c01 + c01 + c0 + c2);
+        out[k] = (oc % 4294967296) as u32;
+        out[16 + k] = (op % 4294967296) as u32;
+        out[32 + k] = (ow % 4294967296) as u32;
+        k += 1;
+    }
+}
+
+/// Top-level verified AVX-512 VNNI Adler-32 entry point.
+#[inline(never)]
+pub fn adler32_avx512_vnni(adler: u32, buf: &[u8]) -> u32
+    ensures { result ≡ adler32_spec adler buf.now }
+{
+    let w64: [u8; 64] = [
+        64, 63, 62, 61, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 49,
+        48, 47, 46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33,
+        32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17,
+        16, 15, 14, 13, 12, 11, 10,  9,  8,  7,  6,  5,  4,  3,  2,  1,
+    ];
+    let mut s1: u32 = (adler & 0xffff) % ADLER_BASE;
+    let mut s2: u32 = (adler >> 16) % ADLER_BASE;
+    let n = buf.len();
+    let mut pos: usize = 0;
+    let mut out: [u32; 48] = [0; 48];
+
+    'batches: while n - pos >= 256 {
+        let rem_blocks = (n - pos) / 256;
+        let blocks = if rem_blocks >= 256 { 256 } else { rem_blocks };
+        let batch_bytes = blocks * 256;
+
+        adler32_vnni_batch256(&buf[pos..pos + batch_bytes], &w64, &mut out);
+
+        let mut sc: u64 = 0;
+        let mut sp: u64 = 0;
+        let mut sw: u64 = 0;
+        let mut k: usize = 0;
+        'reduce: while k < 16 {
+            sc += out[k] as u64;
+            sp += out[16 + k] as u64;
+            sw += out[32 + k] as u64;
+            k += 1;
+        }
+
+        let b64: u64 = blocks as u64;
+        let s1_64: u64 = s1 as u64;
+        let s2_64: u64 = s2 as u64;
+        let base64: u64 = ADLER_BASE as u64;
+        s2 = ((s2_64 + 256 * b64 * s1_64 + 256 * sp + sw) % base64) as u32;
+        s1 = ((s1_64 + sc) % base64) as u32;
+        pos += batch_bytes;
+    }
+
+    'tail: while pos < n {
+        s1 += buf[pos] as u32;
+        s2 += s1;
+        pos += 1;
+    }
+    s1 %= ADLER_BASE;
+    s2 %= ADLER_BASE;
+
+    s1 + (s2 << 16)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chromium_zlib_base::adler32_base;
+
+    #[test]
+    fn test_adler32_avx512_vnni_matches_base() {
+        // Length 520 = 2 * 256 + 8 (exercises 2 full 256B VNNI iterations + scalar tail!)
+        let mut buf: [u8; 520] = [255; 520];
+        buf[0] = 1;
+        buf[63] = 42;
+        buf[64] = 99;
+        buf[128] = 200;
+        buf[255] = 7;
+        buf[256] = 13;
+        buf[511] = 250;
+        buf[519] = 17;
+        assert!(adler32_avx512_vnni(1, &buf) == adler32_base(1, &buf));
+        assert!(adler32_avx512_vnni(0xfff0fff0, &buf) == adler32_base(0xfff0fff0, &buf));
+    }
+}

@@ -1,0 +1,14 @@
+from Prim.Native.Nat use ℕ
+
+-- Labels for `slide_hash_avx512` machine code.
+abbrev pub blocks4 : ℕ
+blocks4 = 0
+
+abbrev pub blocks1 : ℕ
+blocks1 = 1
+
+abbrev pub singles : ℕ
+singles = 2
+
+abbrev pub finish : ℕ
+finish = 3

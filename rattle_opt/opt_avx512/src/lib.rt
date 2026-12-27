@@ -1,0 +1,119 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Verified AVX-512 `asm fn` kernels for `chromium-zlib` (`slide_hash_avx512`),
+//! proved mathematically equivalent to `chromium_zlib_base` under Regime A (0 LSB drift, 0 axioms).
+
+ghost { from Rattle.chromium_zlib_base.specs use slide_list };
+ghost { from Rattle.chromium_zlib_opt_avx512.specs use blocks4, blocks1, singles, finish };
+ghost {
+    from RattleAssembly.Mnemonics use
+        add, and, at, cmovb, cmp, ecx, edx, imm, inc, ja, jae, jmp, label, lea, machine_code,
+        mov, movzx, r10, r8d, r9d, r9w, rax, rcx, rdi, ret, rsi, sub, vmovdqu16, vpbroadcastw,
+        vpsubusw, vzeroupper, word, zmm0, zmm1, zmm2, zmm20, zmm3
+};
+
+/// 4x-unrolled (256 B/iter) AVX-512 `vpsubusw` saturating subtraction for `slide_hash`,
+/// with a 64 B/iter ZMM loop and exact scalar tail. Uses linear pointer stepping (`r10`)
+/// with simple `disp(%r10)` addressing to avoid Zen 4 base+index+disp AGU stalls.
+#[total]
+pub asm fn slide_hash_avx512(table: &mut [u16], wsize: u16)
+    ensures { table.new ≡ slide_list wsize table.old }
+    for "x86-64-v4+vbmi2+vnni+vpopcntdq" {
+        machine_code [
+            -- `table` is in rdi (ptr) and rsi (len), `wsize` in rdx (low 16 bits).
+            and edx (imm 65535),
+            vpbroadcastw zmm20 edx,
+            mov rax (imm 0),
+            mov r10 rdi,
+            label blocks4,
+            lea rcx (at rax 128),
+            cmp rcx rsi,
+            ja blocks1,
+            vmovdqu16 zmm0 (at r10 0),
+            vmovdqu16 zmm1 (at r10 64),
+            vmovdqu16 zmm2 (at r10 128),
+            vmovdqu16 zmm3 (at r10 192),
+            vpsubusw zmm0 zmm0 zmm20,
+            vpsubusw zmm1 zmm1 zmm20,
+            vpsubusw zmm2 zmm2 zmm20,
+            vpsubusw zmm3 zmm3 zmm20,
+            vmovdqu16 (at r10 0) zmm0,
+            vmovdqu16 (at r10 64) zmm1,
+            vmovdqu16 (at r10 128) zmm2,
+            vmovdqu16 (at r10 192) zmm3,
+            add r10 (imm 256),
+            mov rax rcx,
+            jmp blocks4,
+            label blocks1,
+            lea rcx (at rax 32),
+            cmp rcx rsi,
+            ja singles,
+            vmovdqu16 zmm0 (at r10 0),
+            vpsubusw zmm0 zmm0 zmm20,
+            vmovdqu16 (at r10 0) zmm0,
+            add r10 (imm 64),
+            mov rax rcx,
+            jmp blocks1,
+            label singles,
+            cmp rax rsi,
+            jae finish,
+            movzx r8d (word (at r10 0)),
+            mov r9d r8d,
+            sub r9d edx,
+            mov ecx (imm 0),
+            cmp r8d edx,
+            cmovb r9d ecx,
+            mov (at r10 0) r9w,
+            add r10 (imm 2),
+            inc rax,
+            jmp singles,
+            label finish,
+            vzeroupper,
+            ret
+        ]
+    }
+{
+    let n = table.len();
+    let mut pos: usize = 0;
+    'ref_loop: while pos < n {
+        let m = table[pos];
+        table[pos] = if m >= wsize { m - wsize } else { 0 };
+        pos += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chromium_zlib_base::slide_hash_base;
+
+    #[test]
+    fn test_slide_hash_avx512_matches_base() {
+        // Length 165 exercises: 1x blocks4 (128) + 1x blocks1 (32) + 5x singles!
+        let mut a: [u16; 165] = [40000; 165];
+        let mut b: [u16; 165] = [40000; 165];
+        a[0] = 0; b[0] = 0;
+        a[1] = 32767; b[1] = 32767;
+        a[31] = 32768; b[31] = 32768;
+        a[32] = 32769; b[32] = 32769;
+        a[127] = 65535; b[127] = 65535;
+        a[128] = 100; b[128] = 100;
+        a[159] = 50000; b[159] = 50000;
+        a[160] = 32767; b[160] = 32767;
+        a[161] = 32768; b[161] = 32768;
+        a[164] = 65535; b[164] = 65535;
+        slide_hash_base(&mut a, 32768);
+        slide_hash_avx512(&mut b, 32768);
+        assert!(a[0] == b[0]);
+        assert!(a[1] == b[1]);
+        assert!(a[31] == b[31]);
+        assert!(a[32] == b[32]);
+        assert!(a[127] == b[127]);
+        assert!(a[128] == b[128]);
+        assert!(a[159] == b[159]);
+        assert!(a[160] == b[160]);
+        assert!(a[161] == b[161]);
+        assert!(a[164] == b[164]);
+    }
+}

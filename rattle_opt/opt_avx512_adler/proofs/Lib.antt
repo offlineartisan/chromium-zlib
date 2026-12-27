@@ -1,0 +1,638 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+mod Adler32Vnni
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, Some, [], bit_and, drop, inl, inr, length, take, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌,
+    ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from RattleAssembly.Proofs.Filling use is_tabulated
+from native.Bits use bit_laws
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, lengths
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, ◌∙◌
+from Rattle.chromium_zlib_base.specs use
+    BASE, adler_s1_append, adler_s1_mod, adler_s1_raw, adler_s2_append, adler_s2_mod, adler_s2_raw,
+    bit_and_ffff, take_all
+from Rattle.chromium_zlib_opt_avx512_adler.specs use
+    W64_LIST, quad_sum, quad_wsum, slot_bytes, slot_pref, slot_wbytes, sum_upto, vnni_batch_out,
+    vnni_out_c, vnni_out_p, vnni_out_w
+use Rattle.chromium_zlib_opt_avx512_adler.crate.assembly as assembly
+from Rattle.chromium_zlib_opt_avx512_adler.crate.needs use
+    adler32_avx512_vnni-batches-init-goal, adler32_avx512_vnni-batches-preserved-goal,
+    adler32_avx512_vnni-reduce-preserved-goal, adler32_avx512_vnni-returns-goal,
+    adler32_avx512_vnni-tail-preserved-goal,
+    adler32_vnni_batch256-overflow_add-w0-2-goal, adler32_vnni_batch256-overflow_add-w0-goal,
+    adler32_vnni_batch256-overflow_add-w1-2-goal, adler32_vnni_batch256-overflow_add-w1-goal,
+    adler32_vnni_batch256-ref_chunks-preserved-goal, adler32_vnni_batch256-ref_lanes-preserved-goal,
+    adler32_vnni_batch256-returns-goal
+
+pub ruleset default_tactic = (
+    with_elements,
+    with_lists,
+    append-nil,
+    append_assoc,
+    take_all,
+    adler_s1_append,
+    adler_s2_append,
+    adler_s1_mod,
+    adler_s2_mod,
+    bit_and_ffff
+)
+
+-- ============================================================================
+-- Connecting 256-byte VNNI lane sums to exact RFC 1950 `adler_s1_raw` / `adler_s2_raw`
+-- ============================================================================
+
+pub take_nil : {A : Type 0} (n : ℕ) → take {A = A} n [] ≡ []
+take_nil zero = refl
+take_nil (suc _) = refl
+
+pub drop_nil : {A : Type 0} (n : ℕ) → drop {A = A} n [] ≡ []
+drop_nil zero = refl
+drop_nil (suc _) = refl
+
+pub take_add : {A : Type 0} (n k : ℕ) (xs : List A)
+    → take (n + k) xs ≡ take n xs ++ take k (drop n xs)
+take_add zero k xs =
+    let h : 0 + k ≡ k = omega in
+    ap (λ m. take m xs) h
+take_add (suc n) k [] = take_nil (suc n + k) ∙ sym (take_nil k)
+take_add (suc n) k (x ∷ xs) =
+    let h : suc n + k ≡ suc (n + k) = omega in
+    ap (λ m. take m (x ∷ xs)) h ∙ ap (λ t. x ∷ t) (take_add n k xs)
+
+pub drop_add : {A : Type 0} (n k : ℕ) (xs : List A)
+    → drop k (drop n xs) ≡ drop (n + k) xs
+drop_add zero k xs =
+    let h : k ≡ 0 + k = omega in
+    ap (λ m. drop m xs) h
+drop_add (suc n) k [] = drop_nil k ∙ sym (drop_nil (suc n + k))
+drop_add (suc n) k (x ∷ xs) =
+    let h : suc (n + k) ≡ suc n + k = omega in
+    drop_add n k xs ∙ ap (λ m. drop m (x ∷ xs)) h
+
+pub drop_take_add : {A : Type 0} (n k : ℕ) (xs : List A)
+    → drop n (take (n + k) xs) ≡ take k (drop n xs)
+drop_take_add zero k xs =
+    let h : 0 + k ≡ k = omega in
+    ap (λ m. take m xs) h
+drop_take_add (suc n) k [] = ap (drop (suc n)) (take_nil (suc n + k)) ∙ sym (take_nil k)
+drop_take_add (suc n) k (x ∷ xs) =
+    let h : suc n + k ≡ suc (n + k) = omega in
+    ap (λ m. drop (suc n) (take m (x ∷ xs))) h ∙ drop_take_add n k xs
+
+pub get_or_take : (n i : ℕ) (xs : List ℕ) → i < n → get_or (take n xs) i 0 ≡ get_or xs i 0
+get_or_take zero _ _ h = absurd omega
+get_or_take (suc _) _ [] _ = refl
+get_or_take (suc _) zero (_ ∷ _) _ = refl
+get_or_take (suc n) (suc i) (_ ∷ xs) h = get_or_take n i xs omega
+
+pub slot_bytes_cong : (xs ys : List ℕ) (m slot k : ℕ)
+    → ((i : ℕ) → i < 256 * m → get_or xs i 0 ≡ get_or ys i 0)
+    → slot < 4 → k < 16
+    → slot_bytes xs m slot k ≡ slot_bytes ys m slot k
+slot_bytes_cong _ _ zero _ _ _ _ _ = refl
+slot_bytes_cong xs ys (suc m) slot k heq hs hk =
+    let ih = slot_bytes_cong xs ys m slot k (λ i hi. heq i omega) hs hk in
+    let off = 256 * m + 64 * slot + 4 * k in
+    rw (ih, heq off omega, heq (off + 1) omega, heq (off + 2) omega, heq (off + 3) omega) refl
+
+pub slot_pref_cong : (xs ys : List ℕ) (m slot k : ℕ)
+    → ((i : ℕ) → i < 256 * m → get_or xs i 0 ≡ get_or ys i 0)
+    → slot < 4 → k < 16
+    → slot_pref xs m slot k ≡ slot_pref ys m slot k
+slot_pref_cong _ _ zero _ _ _ _ _ = refl
+slot_pref_cong xs ys (suc m) slot k heq hs hk =
+    let ih = slot_pref_cong xs ys m slot k (λ i hi. heq i omega) hs hk in
+    let sb = slot_bytes_cong xs ys m slot k (λ i hi. heq i omega) hs hk in
+    rw (ih, sb) refl
+
+pub slot_wbytes_cong : (xs ys : List ℕ) (m slot k : ℕ)
+    → ((i : ℕ) → i < 256 * m → get_or xs i 0 ≡ get_or ys i 0)
+    → slot < 4 → k < 16
+    → slot_wbytes xs m slot k ≡ slot_wbytes ys m slot k
+slot_wbytes_cong _ _ zero _ _ _ _ _ = refl
+slot_wbytes_cong xs ys (suc m) slot k heq hs hk =
+    let ih = slot_wbytes_cong xs ys m slot k (λ i hi. heq i omega) hs hk in
+    let off = 256 * m + 64 * slot + 4 * k in
+    rw (ih, heq off omega, heq (off + 1) omega, heq (off + 2) omega, heq (off + 3) omega) refl
+
+pub vnni_out_c_cong : (xs ys : List ℕ) (m k : ℕ)
+    → ((i : ℕ) → i < 256 * m → get_or xs i 0 ≡ get_or ys i 0) → k < 16
+    → vnni_out_c xs m k ≡ vnni_out_c ys m k
+vnni_out_c_cong xs ys m k heq hk =
+    rw (slot_bytes_cong xs ys m 0 k heq omega hk,
+        slot_bytes_cong xs ys m 1 k heq omega hk,
+        slot_bytes_cong xs ys m 2 k heq omega hk,
+        slot_bytes_cong xs ys m 3 k heq omega hk) refl
+
+pub vnni_out_p_cong : (xs ys : List ℕ) (m k : ℕ)
+    → ((i : ℕ) → i < 256 * m → get_or xs i 0 ≡ get_or ys i 0) → k < 16
+    → vnni_out_p xs m k ≡ vnni_out_p ys m k
+vnni_out_p_cong xs ys m k heq hk =
+    rw (slot_pref_cong xs ys m 0 k heq omega hk,
+        slot_pref_cong xs ys m 1 k heq omega hk,
+        slot_pref_cong xs ys m 2 k heq omega hk,
+        slot_pref_cong xs ys m 3 k heq omega hk) refl
+
+pub vnni_out_w_cong : (xs ys : List ℕ) (m k : ℕ)
+    → ((i : ℕ) → i < 256 * m → get_or xs i 0 ≡ get_or ys i 0) → k < 16
+    → vnni_out_w xs m k ≡ vnni_out_w ys m k
+vnni_out_w_cong xs ys m k heq hk =
+    rw (slot_wbytes_cong xs ys m 0 k heq omega hk,
+        slot_wbytes_cong xs ys m 1 k heq omega hk,
+        slot_wbytes_cong xs ys m 2 k heq omega hk,
+        slot_wbytes_cong xs ys m 3 k heq omega hk,
+        slot_bytes_cong xs ys m 0 k heq omega hk,
+        slot_bytes_cong xs ys m 1 k heq omega hk,
+        slot_bytes_cong xs ys m 2 k heq omega hk) refl
+
+pub get_or_drop : (xs : List ℕ) (n i : ℕ) → get_or (drop n xs) i 0 ≡ get_or xs (n + i) 0
+get_or_drop xs zero i =
+    let h : i ≡ 0 + i = omega in
+    ap (λ m. get_or xs m 0) h
+get_or_drop [] (suc _) _ = refl
+get_or_drop (x ∷ xs) (suc n) i =
+    let h : suc (n + i) ≡ suc n + i = omega in
+    get_or_drop xs n i ∙ ap (λ m. get_or (x ∷ xs) m 0) h
+
+pub take_1 : (xs : List ℕ) (off : ℕ) → off < length xs
+    → take 1 (drop off xs) ≡ [ get_or xs off 0 ]
+take_1 [] _ h = absurd omega
+take_1 (x ∷ _) zero _ = refl
+take_1 (_ ∷ xs) (suc off) h = take_1 xs off omega
+
+pub take_4 : (xs : List ℕ) (off : ℕ) → off + 4 ≤ length xs
+    → take 4 (drop off xs)
+      ≡ get_or xs off 0 ∷ get_or xs (off + 1) 0 ∷ get_or xs (off + 2) 0 ∷ get_or xs (off + 3) 0 ∷ []
+take_4 xs off h =
+    let s0 = take_add 1 3 (drop off xs) in
+    let s1 = take_add 1 2 (drop 1 (drop off xs)) in
+    let s2 = take_add 1 1 (drop 1 (drop 1 (drop off xs))) in
+    let d1 = drop_add off 1 xs in
+    let d2 = drop_add (off + 1) 1 xs in
+    let d3 = drop_add (off + 2) 1 xs in
+    let t0 = take_1 xs off omega in
+    let t1 = take_1 xs (off + 1) omega in
+    let t2 = take_1 xs (off + 2) omega in
+    let t3 = take_1 xs (off + 3) omega in
+    grind only (s0, s1, s2, d1, d2, d3, t0, t1, t2, t3)
+
+pub adler_quad_law : (s1 s2 : ℕ) (xs : List ℕ) (off : ℕ) → off + 4 ≤ length xs
+    → (adler_s1_raw s1 (take 4 (drop off xs)) ≡ s1 + quad_sum xs off)
+      × (adler_s2_raw s1 s2 (take 4 (drop off xs)) ≡ s2 + 4 * s1 + quad_wsum xs off 4)
+adler_quad_law s1 s2 xs off h =
+    rw (take_4 xs off h) (omega, omega)
+
+pub sum_upto_add : (n : ℕ) (f g : ℕ → ℕ)
+    → sum_upto n (λ k. f k + g k) ≡ sum_upto n f + sum_upto n g
+sum_upto_add zero _ _ = refl
+sum_upto_add (suc n) f g = rw (sum_upto_add n f g) omega
+
+pub sum_upto_scale : (n c : ℕ) (f : ℕ → ℕ)
+    → sum_upto n (λ k. c * f k) ≡ c * sum_upto n f
+sum_upto_scale zero _ _ = omega
+sum_upto_scale (suc n) c f = rw (sum_upto_scale n c f) grind
+
+pub sum_upto_cong : (n : ℕ) (f g : ℕ → ℕ)
+    → ((k : ℕ) → k < n → f k ≡ g k) → sum_upto n f ≡ sum_upto n g
+sum_upto_cong zero _ _ _ = refl
+sum_upto_cong (suc n) f g h =
+    rw (sum_upto_cong n f g (λ k hk. h k omega), h n omega) refl
+
+pub adler_slot_prefix : (s1 s2 : ℕ) (xs : List ℕ) (off j : ℕ)
+    → j ≤ 16 → off + 4 * j ≤ length xs
+    → (adler_s1_raw s1 (take (4 * j) (drop off xs))
+       ≡ s1 + sum_upto j (λ k. quad_sum xs (off + 4 * k)))
+      × (adler_s2_raw s1 s2 (take (4 * j) (drop off xs))
+         ≡ s2 + 4 * j * s1
+           + sum_upto j (λ k. quad_wsum xs (off + 4 * k) (4 * j - 4 * k)))
+adler_slot_prefix s1 s2 xs off zero _ _ = (omega, omega)
+adler_slot_prefix s1 s2 xs off (suc j) hj hlen =
+    let ih = adler_slot_prefix s1 s2 xs off j omega omega in
+    let hsplit : take (4 * suc j) (drop off xs) ≡ take (4 * j) (drop off xs) ++ take 4 (drop (off + 4 * j) xs) =
+        ap (λ m. take m (drop off xs)) omega
+        ∙ take_add (4 * j) 4 (drop off xs)
+        ∙ ap (λ t. take (4 * j) (drop off xs) ++ take 4 t) (drop_add off (4 * j) xs) in
+    let q = adler_quad_law (adler_s1_raw s1 (take (4 * j) (drop off xs)))
+                           (adler_s2_raw s1 s2 (take (4 * j) (drop off xs)))
+                           xs (off + 4 * j) omega in
+    let h_s1 : adler_s1_raw s1 (take (4 * suc j) (drop off xs))
+        ≡ s1 + (sum_upto j (λ k. quad_sum xs (off + 4 * k)) + quad_sum xs (off + 4 * j)) =
+        ap (adler_s1_raw s1) hsplit
+        ∙ adler_s1_append s1 (take (4 * j) (drop off xs)) (take 4 (drop (off + 4 * j) xs))
+        ∙ q.0
+        ∙ rw ih.0 omega in
+    let h_shift : (k : ℕ) → k < j
+        → quad_wsum xs (off + 4 * k) (4 * suc j - 4 * k)
+          ≡ quad_wsum xs (off + 4 * k) (4 * j - 4 * k) + 4 * quad_sum xs (off + 4 * k) =
+        λ k hk. grind only hk in
+    let h_sum_shift : sum_upto j (λ k. quad_wsum xs (off + 4 * k) (4 * suc j - 4 * k))
+        ≡ sum_upto j (λ k. quad_wsum xs (off + 4 * k) (4 * j - 4 * k))
+          + 4 * sum_upto j (λ k. quad_sum xs (off + 4 * k)) =
+        sum_upto_cong j (λ k. quad_wsum xs (off + 4 * k) (4 * suc j - 4 * k))
+                        (λ k. quad_wsum xs (off + 4 * k) (4 * j - 4 * k) + 4 * quad_sum xs (off + 4 * k)) h_shift
+        ∙ sum_upto_add j (λ k. quad_wsum xs (off + 4 * k) (4 * j - 4 * k))
+                         (λ k. 4 * quad_sum xs (off + 4 * k))
+        ∙ ap (λ t. sum_upto j (λ k. quad_wsum xs (off + 4 * k) (4 * j - 4 * k)) + t)
+             (sum_upto_scale j 4 (λ k. quad_sum xs (off + 4 * k))) in
+    let h_s2 : adler_s2_raw s1 s2 (take (4 * suc j) (drop off xs))
+        ≡ s2 + 4 * suc j * s1 + sum_upto (suc j) (λ k. quad_wsum xs (off + 4 * k) (4 * suc j - 4 * k)) =
+        ap (adler_s2_raw s1 s2) hsplit
+        ∙ adler_s2_append s1 s2 (take (4 * j) (drop off xs)) (take 4 (drop (off + 4 * j) xs))
+        ∙ q.1
+        ∙ rw (ih.0, ih.1, h_sum_shift) (grind only hj) in
+    (h_s1, h_s2)
+
+pub adler_256_chunk : (s1 s2 : ℕ) (xs : List ℕ) (off : ℕ) → off + 256 ≤ length xs
+    → let S = λ (slot : ℕ). sum_upto 16 (λ k. quad_sum xs (off + 64 * slot + 4 * k)) in
+      let W = λ (slot : ℕ). sum_upto 16 (λ k. quad_wsum xs (off + 64 * slot + 4 * k) (64 - 4 * k)) in
+      (adler_s1_raw s1 (take 256 (drop off xs)) ≡ s1 + S 0 + S 1 + S 2 + S 3)
+      × (adler_s2_raw s1 s2 (take 256 (drop off xs))
+         ≡ s2 + 256 * s1 + 192 * S 0 + 128 * S 1 + 64 * S 2 + W 0 + W 1 + W 2 + W 3)
+adler_256_chunk s1 s2 xs off hlen =
+    let sp0 = adler_slot_prefix s1 s2 xs off 16 omega omega in
+    let s1_1 = adler_s1_raw s1 (take 64 (drop off xs)) in
+    let s2_1 = adler_s2_raw s1 s2 (take 64 (drop off xs)) in
+    let sp1 = adler_slot_prefix s1_1 s2_1 xs (off + 64) 16 omega omega in
+    let s1_2 = adler_s1_raw s1_1 (take 64 (drop (off + 64) xs)) in
+    let s2_2 = adler_s2_raw s1_1 s2_1 (take 64 (drop (off + 64) xs)) in
+    let sp2 = adler_slot_prefix s1_2 s2_2 xs (off + 128) 16 omega omega in
+    let s1_3 = adler_s1_raw s1_2 (take 64 (drop (off + 128) xs)) in
+    let s2_3 = adler_s2_raw s1_2 s2_2 (take 64 (drop (off + 128) xs)) in
+    let sp3 = adler_slot_prefix s1_3 s2_3 xs (off + 192) 16 omega omega in
+    let hsplit : take 256 (drop off xs)
+        ≡ take 64 (drop off xs)
+          ++ take 64 (drop (off + 64) xs)
+          ++ take 64 (drop (off + 128) xs)
+          ++ take 64 (drop (off + 192) xs) =
+        let t0 = take_add 64 192 (drop off xs) in
+        let t1 = take_add 64 128 (drop 64 (drop off xs)) in
+        let t2 = take_add 64 64 (drop 64 (drop 64 (drop off xs))) in
+        grind only (t0, t1, t2, drop_add off 64 xs, drop_add (off + 64) 64 xs, drop_add (off + 128) 64 xs, append_assoc) in
+    let c0 : sum_upto 16 (λ k. quad_sum xs (off + 4 * k)) ≡ sum_upto 16 (λ k. quad_sum xs (off + 64 * 0 + 4 * k)) =
+        sum_upto_cong 16 (λ k. quad_sum xs (off + 4 * k)) (λ k. quad_sum xs (off + 64 * 0 + 4 * k))
+          (λ k _. let e : off + 4 * k ≡ off + 64 * 0 + 4 * k = omega in ap (quad_sum xs) e) in
+    let w0 : sum_upto 16 (λ k. quad_wsum xs (off + 4 * k) (64 - 4 * k))
+             ≡ sum_upto 16 (λ k. quad_wsum xs (off + 64 * 0 + 4 * k) (64 - 4 * k)) =
+        sum_upto_cong 16 (λ k. quad_wsum xs (off + 4 * k) (64 - 4 * k))
+                         (λ k. quad_wsum xs (off + 64 * 0 + 4 * k) (64 - 4 * k))
+          (λ k _. let e : off + 4 * k ≡ off + 64 * 0 + 4 * k = omega in ap (λ p. quad_wsum xs p (64 - 4 * k)) e) in
+    let c1 : sum_upto 16 (λ k. quad_sum xs (off + 64 + 4 * k)) ≡ sum_upto 16 (λ k. quad_sum xs (off + 64 * 1 + 4 * k)) =
+        sum_upto_cong 16 (λ k. quad_sum xs (off + 64 + 4 * k)) (λ k. quad_sum xs (off + 64 * 1 + 4 * k))
+          (λ k _. let e : off + 64 + 4 * k ≡ off + 64 * 1 + 4 * k = omega in ap (quad_sum xs) e) in
+    let w1 : sum_upto 16 (λ k. quad_wsum xs (off + 64 + 4 * k) (64 - 4 * k))
+             ≡ sum_upto 16 (λ k. quad_wsum xs (off + 64 * 1 + 4 * k) (64 - 4 * k)) =
+        sum_upto_cong 16 (λ k. quad_wsum xs (off + 64 + 4 * k) (64 - 4 * k))
+                         (λ k. quad_wsum xs (off + 64 * 1 + 4 * k) (64 - 4 * k))
+          (λ k _. let e : off + 64 + 4 * k ≡ off + 64 * 1 + 4 * k = omega in ap (λ p. quad_wsum xs p (64 - 4 * k)) e) in
+    let c2 : sum_upto 16 (λ k. quad_sum xs (off + 128 + 4 * k)) ≡ sum_upto 16 (λ k. quad_sum xs (off + 64 * 2 + 4 * k)) =
+        sum_upto_cong 16 (λ k. quad_sum xs (off + 128 + 4 * k)) (λ k. quad_sum xs (off + 64 * 2 + 4 * k))
+          (λ k _. let e : off + 128 + 4 * k ≡ off + 64 * 2 + 4 * k = omega in ap (quad_sum xs) e) in
+    let w2 : sum_upto 16 (λ k. quad_wsum xs (off + 128 + 4 * k) (64 - 4 * k))
+             ≡ sum_upto 16 (λ k. quad_wsum xs (off + 64 * 2 + 4 * k) (64 - 4 * k)) =
+        sum_upto_cong 16 (λ k. quad_wsum xs (off + 128 + 4 * k) (64 - 4 * k))
+                         (λ k. quad_wsum xs (off + 64 * 2 + 4 * k) (64 - 4 * k))
+          (λ k _. let e : off + 128 + 4 * k ≡ off + 64 * 2 + 4 * k = omega in ap (λ p. quad_wsum xs p (64 - 4 * k)) e) in
+    let c3 : sum_upto 16 (λ k. quad_sum xs (off + 192 + 4 * k)) ≡ sum_upto 16 (λ k. quad_sum xs (off + 64 * 3 + 4 * k)) =
+        sum_upto_cong 16 (λ k. quad_sum xs (off + 192 + 4 * k)) (λ k. quad_sum xs (off + 64 * 3 + 4 * k))
+          (λ k _. let e : off + 192 + 4 * k ≡ off + 64 * 3 + 4 * k = omega in ap (quad_sum xs) e) in
+    let w3 : sum_upto 16 (λ k. quad_wsum xs (off + 192 + 4 * k) (64 - 4 * k))
+             ≡ sum_upto 16 (λ k. quad_wsum xs (off + 64 * 3 + 4 * k) (64 - 4 * k)) =
+        sum_upto_cong 16 (λ k. quad_wsum xs (off + 192 + 4 * k) (64 - 4 * k))
+                         (λ k. quad_wsum xs (off + 64 * 3 + 4 * k) (64 - 4 * k))
+          (λ k _. let e : off + 192 + 4 * k ≡ off + 64 * 3 + 4 * k = omega in ap (λ p. quad_wsum xs p (64 - 4 * k)) e) in
+    (ap (adler_s1_raw s1) hsplit
+     ∙ grind only (adler_s1_append, sp0.0, sp1.0, sp2.0, sp3.0, c0, c1, c2, c3),
+     ap (adler_s2_raw s1 s2) hsplit
+     ∙ grind only (adler_s1_append, adler_s2_append, sp0.0, sp0.1, sp1.0, sp1.1, sp2.0, sp2.1, sp3.0, sp3.1,
+                   c0, c1, c2, c3, w0, w1, w2, w3))
+
+pub adler_vnni_chunks_law : (s1 s2 : ℕ) (xs : List ℕ) (m : ℕ) → 256 * m ≤ length xs
+    → (adler_s1_raw s1 (take (256 * m) xs) ≡ s1 + sum_upto 16 (vnni_out_c xs m))
+      × (adler_s2_raw s1 s2 (take (256 * m) xs)
+         ≡ s2 + 256 * m * s1 + 256 * sum_upto 16 (vnni_out_p xs m) + sum_upto 16 (vnni_out_w xs m))
+adler_vnni_chunks_law s1 s2 xs zero _ =
+    let zc : sum_upto 16 (vnni_out_c xs 0) ≡ 0 =
+        sum_upto_cong 16 (vnni_out_c xs 0) (λ _. 0) (λ _ _. refl) ∙ refl in
+    let zp : sum_upto 16 (vnni_out_p xs 0) ≡ 0 =
+        sum_upto_cong 16 (vnni_out_p xs 0) (λ _. 0) (λ _ _. refl) ∙ refl in
+    let zw : sum_upto 16 (vnni_out_w xs 0) ≡ 0 =
+        sum_upto_cong 16 (vnni_out_w xs 0) (λ _. 0) (λ _ _. refl) ∙ refl in
+    (omega only zc, omega only (zp, zw))
+adler_vnni_chunks_law s1 s2 xs (suc m) hlen =
+    let ih = adler_vnni_chunks_law s1 s2 xs m omega in
+    let hsplit : take (256 * suc m) xs ≡ take (256 * m) xs ++ take 256 (drop (256 * m) xs) =
+        ap (λ n. take n xs) omega ∙ take_add (256 * m) 256 xs in
+    let ch = adler_256_chunk (adler_s1_raw s1 (take (256 * m) xs))
+                             (adler_s2_raw s1 s2 (take (256 * m) xs))
+                             xs (256 * m) omega in
+    let h_c : sum_upto 16 (vnni_out_c xs (suc m))
+        ≡ sum_upto 16 (vnni_out_c xs m)
+          + sum_upto 16 (λ k. quad_sum xs (256 * m + 64 * 0 + 4 * k))
+          + sum_upto 16 (λ k. quad_sum xs (256 * m + 64 * 1 + 4 * k))
+          + sum_upto 16 (λ k. quad_sum xs (256 * m + 64 * 2 + 4 * k))
+          + sum_upto 16 (λ k. quad_sum xs (256 * m + 64 * 3 + 4 * k)) =
+        sum_upto_cong 16 (vnni_out_c xs (suc m))
+          (λ k. vnni_out_c xs m k
+                + quad_sum xs (256 * m + 64 * 0 + 4 * k)
+                + quad_sum xs (256 * m + 64 * 1 + 4 * k)
+                + quad_sum xs (256 * m + 64 * 2 + 4 * k)
+                + quad_sum xs (256 * m + 64 * 3 + 4 * k))
+          (λ _ _. omega)
+        ∙ grind only (sum_upto_add) in
+    let h_p : sum_upto 16 (vnni_out_p xs (suc m))
+        ≡ sum_upto 16 (vnni_out_p xs m) + sum_upto 16 (vnni_out_c xs m) =
+        sum_upto_cong 16 (vnni_out_p xs (suc m)) (λ k. vnni_out_p xs m k + vnni_out_c xs m k) (λ _ _. omega)
+        ∙ sum_upto_add 16 (vnni_out_p xs m) (vnni_out_c xs m) in
+    let h_w : sum_upto 16 (vnni_out_w xs (suc m))
+        ≡ sum_upto 16 (vnni_out_w xs m)
+          + 192 * sum_upto 16 (λ k. quad_sum xs (256 * m + 64 * 0 + 4 * k))
+          + 128 * sum_upto 16 (λ k. quad_sum xs (256 * m + 64 * 1 + 4 * k))
+          +  64 * sum_upto 16 (λ k. quad_sum xs (256 * m + 64 * 2 + 4 * k))
+          + sum_upto 16 (λ k. quad_wsum xs (256 * m + 64 * 0 + 4 * k) (64 - 4 * k))
+          + sum_upto 16 (λ k. quad_wsum xs (256 * m + 64 * 1 + 4 * k) (64 - 4 * k))
+          + sum_upto 16 (λ k. quad_wsum xs (256 * m + 64 * 2 + 4 * k) (64 - 4 * k))
+          + sum_upto 16 (λ k. quad_wsum xs (256 * m + 64 * 3 + 4 * k) (64 - 4 * k)) =
+        sum_upto_cong 16 (vnni_out_w xs (suc m))
+          (λ k. vnni_out_w xs m k
+                + 192 * quad_sum xs (256 * m + 64 * 0 + 4 * k)
+                + 128 * quad_sum xs (256 * m + 64 * 1 + 4 * k)
+                +  64 * quad_sum xs (256 * m + 64 * 2 + 4 * k)
+                + quad_wsum xs (256 * m + 64 * 0 + 4 * k) (64 - 4 * k)
+                + quad_wsum xs (256 * m + 64 * 1 + 4 * k) (64 - 4 * k)
+                + quad_wsum xs (256 * m + 64 * 2 + 4 * k) (64 - 4 * k)
+                + quad_wsum xs (256 * m + 64 * 3 + 4 * k) (64 - 4 * k))
+          (λ _ _. omega)
+        ∙ grind only (sum_upto_add, sum_upto_scale) in
+    (ap (adler_s1_raw s1) hsplit ∙ adler_s1_append s1 (take (256 * m) xs) (take 256 (drop (256 * m) xs)) ∙ ch.0 ∙ rw (ih.0, h_c) omega,
+     ap (adler_s2_raw s1 s2) hsplit ∙ adler_s2_append s1 s2 (take (256 * m) xs) (take 256 (drop (256 * m) xs)) ∙ ch.1 ∙ rw (ih.0, ih.1, h_p, h_w) omega)
+
+pub sum_upto_bound : (n B : ℕ) (f : ℕ → ℕ)
+    → ((k : ℕ) → k < n → f k ≤ B) → sum_upto n f ≤ n * B
+sum_upto_bound zero _ _ _ = omega
+sum_upto_bound (suc n) B f h =
+    let ih = sum_upto_bound n B f (λ k hk. h k omega) in
+    let hn = h n omega in
+    grind only (ih, hn)
+
+-- ============================================================================
+-- Assembly implementation proof wiring
+-- ============================================================================
+
+pub adler32_vnni_batch256-asm-by_hand {𝓁} : assembly.adler32_vnni_batch256 {𝓁}
+adler32_vnni_batch256-asm-by_hand _ buf w64 out valid reqs =
+    Adler32Vnni.implements {𝓁} buf.now w64.now out.old valid reqs
+
+-- ============================================================================
+-- Reference body proofs for `adler32_vnni_batch256`
+-- ============================================================================
+
+pub adler32_vnni_batch256-overflow_add-w0 {𝓁} : adler32_vnni_batch256-overflow_add-w0-goal {𝓁}
+adler32_vnni_batch256-overflow_add-w0 known =
+    grind only (known.ref_chunks.invariant.15, known.ref_chunks-test.is, known.m.is,
+                known.len.ensures.value, known.requires.1, known.qw0.is, known.wt.is,
+                known.ranges-buf.value, known.ranges-buf-2.value, known.ranges-buf-3.value, known.ranges-buf-4.value)
+
+pub adler32_vnni_batch256-overflow_add-w0-2 {𝓁} : adler32_vnni_batch256-overflow_add-w0-2-goal {𝓁}
+adler32_vnni_batch256-overflow_add-w0-2 known =
+    grind only (known.ref_chunks.invariant.15, known.ref_chunks-test.is, known.m.is,
+                known.len.ensures.value, known.requires.1, known.qw0.is, known.qw2.is, known.wt.is,
+                known.ranges-buf.value, known.ranges-buf-2.value, known.ranges-buf-3.value, known.ranges-buf-4.value,
+                known.ranges-buf-9.value, known.ranges-buf-10.value, known.ranges-buf-11.value, known.ranges-buf-12.value)
+
+pub adler32_vnni_batch256-overflow_add-w1 {𝓁} : adler32_vnni_batch256-overflow_add-w1-goal {𝓁}
+adler32_vnni_batch256-overflow_add-w1 known =
+    grind only (known.ref_chunks.invariant.16, known.ref_chunks-test.is, known.m.is,
+                known.len.ensures.value, known.requires.1, known.qw1.is, known.wt.is,
+                known.ranges-buf-5.value, known.ranges-buf-6.value, known.ranges-buf-7.value, known.ranges-buf-8.value)
+
+pub adler32_vnni_batch256-overflow_add-w1-2 {𝓁} : adler32_vnni_batch256-overflow_add-w1-2-goal {𝓁}
+adler32_vnni_batch256-overflow_add-w1-2 known =
+    grind only (known.ref_chunks.invariant.16, known.ref_chunks-test.is, known.m.is,
+                known.len.ensures.value, known.requires.1, known.qw1.is, known.qw3.is, known.wt.is,
+                known.ranges-buf-5.value, known.ranges-buf-6.value, known.ranges-buf-7.value, known.ranges-buf-8.value,
+                known.ranges-buf-13.value, known.ranges-buf-14.value, known.ranges-buf-15.value, known.ranges-buf-16.value)
+
+pub adler32_vnni_batch256-ref_chunks-preserved {𝓁} : adler32_vnni_batch256-ref_chunks-preserved-goal {𝓁}
+adler32_vnni_batch256-ref_chunks-preserved known =
+    let cinv = known.ref_chunks.invariant in
+    let ht : known.t.result ≡ suc known.ref_chunks.t = omega only known.t.is in
+    let h_le : known.ref_chunks.t < 256 =
+        omega only (known.ref_chunks-test.is, known.m.is, known.len.ensures.value, known.requires.1) in
+    (omega only (known.ref_chunks-test.is, known.t.is, known.m.is, known.len.ensures.value),
+     grind (get_elem?-eq-get_or {A = ℕ} _ 0, cinv.1, known.c0.is, known.q0.is, known.o0.is, known.base.is, ht),
+     grind (get_elem?-eq-get_or {A = ℕ} _ 0, cinv.2, known.c1.is, known.q1.is, known.o1.is, known.base.is, ht),
+     grind (get_elem?-eq-get_or {A = ℕ} _ 0, cinv.3, known.c2.is, known.q2.is, known.o2.is, known.base.is, ht),
+     grind (get_elem?-eq-get_or {A = ℕ} _ 0, cinv.4, known.c3.is, known.q3.is, known.o3.is, known.base.is, ht),
+     grind (cinv.1, cinv.3, cinv.5, known.p0.is, ht),
+     grind (cinv.2, cinv.4, cinv.6, known.p1.is, ht),
+     grind (get_elem?-eq-get_or {A = ℕ} _ 0, cinv.7, known.w0.is, known.qw0.is, known.qw2.is,
+            known.o0.is, known.o2.is, known.base.is, known.wt.is, ht),
+     grind (get_elem?-eq-get_or {A = ℕ} _ 0, cinv.8, known.w1.is, known.qw1.is, known.qw3.is,
+            known.o1.is, known.o3.is, known.base.is, known.wt.is, ht),
+     omega only (cinv.9, known.c0.is, known.q0.is, known.t.is,
+                 known.ranges-buf.value, known.ranges-buf-2.value, known.ranges-buf-3.value, known.ranges-buf-4.value),
+     omega only (cinv.10, known.c1.is, known.q1.is, known.t.is,
+                 known.ranges-buf-5.value, known.ranges-buf-6.value, known.ranges-buf-7.value, known.ranges-buf-8.value),
+     omega only (cinv.11, known.c2.is, known.q2.is, known.t.is,
+                 known.ranges-buf-9.value, known.ranges-buf-10.value, known.ranges-buf-11.value, known.ranges-buf-12.value),
+     omega only (cinv.12, known.c3.is, known.q3.is, known.t.is,
+                 known.ranges-buf-13.value, known.ranges-buf-14.value, known.ranges-buf-15.value, known.ranges-buf-16.value),
+     omega only (cinv.9, cinv.11, cinv.13, known.p0.is, known.t.is, h_le),
+     omega only (cinv.10, cinv.12, cinv.14, known.p1.is, known.t.is, h_le),
+     grind only (cinv.15, known.w0.is, known.qw0.is, known.qw2.is, known.wt.is, known.t.is,
+                 known.ranges-buf.value, known.ranges-buf-2.value, known.ranges-buf-3.value, known.ranges-buf-4.value,
+                 known.ranges-buf-9.value, known.ranges-buf-10.value, known.ranges-buf-11.value, known.ranges-buf-12.value),
+     grind only (cinv.16, known.w1.is, known.qw1.is, known.qw3.is, known.wt.is, known.t.is,
+                 known.ranges-buf-5.value, known.ranges-buf-6.value, known.ranges-buf-7.value, known.ranges-buf-8.value,
+                 known.ranges-buf-13.value, known.ranges-buf-14.value, known.ranges-buf-15.value, known.ranges-buf-16.value))
+
+pub adler32_vnni_batch256-ref_lanes-preserved {𝓁} : adler32_vnni_batch256-ref_lanes-preserved-goal {𝓁}
+adler32_vnni_batch256-ref_lanes-preserved known =
+    let linv = known.ref_lanes.invariant in
+    let cinv = known.ref_chunks.invariant in
+    let k = known.ref_lanes.k in
+    let xs = known.args.buf.now in
+    let m = length xs / 256 in
+    let hm : known.ref_chunks.t ≡ m =
+        omega only (cinv.0, known.ref_chunks-test.is, known.m.is, known.len.ensures.value) in
+    let h_m_le : m ≤ 256 = omega only known.requires.1 in
+    (omega only (known.ref_lanes-test.is, known.k.is),
+     grind only (lengths, linv.1),
+     λ i hi.
+       grind (lengths, linv.1, get_or-set-ne, get_or-set_same, linv.2 i,
+              cinv.1, cinv.2, cinv.3, cinv.4, cinv.5, cinv.6, cinv.7, cinv.8,
+              cinv.9, cinv.10, cinv.11, cinv.12, cinv.13, cinv.14, cinv.15, cinv.16,
+              hm, h_m_le, known.c01.is, known.oc.is, known.op.is, known.ow.is,
+              known.k.is, known.ref_lanes-test.is, hi))
+
+pub adler32_vnni_batch256-returns {𝓁} : adler32_vnni_batch256-returns-goal {𝓁}
+adler32_vnni_batch256-returns known =
+    let linv = known.ref_lanes.invariant in
+    let hk : known.ref_lanes.k ≡ 16 = omega only (linv.0, known.ref_lanes-test.is) in
+    let m = length known.args.buf.now / 256 in
+    let xs = known.args.buf.now in
+    let each : (i : ℕ) → i < 48 → get_or known.ref_lanes.out i 0 ≡ get_or (vnni_batch_out xs m) i 0 =
+        λ i hi.
+          grind (linv.2, hk,
+                 Adler32Vnni.wanted_c {𝓁} xs W64_LIST known.args.out.old,
+                 Adler32Vnni.wanted_p {𝓁} xs W64_LIST known.args.out.old,
+                 Adler32Vnni.wanted_w {𝓁} xs W64_LIST known.args.out.old, hi) in
+    known.end-out
+    ∙ is_tabulated 48 (λ i. get_or (vnni_batch_out xs m) i 0) known.ref_lanes.out linv.1 each
+    ∙ Adler32Vnni.tabulated_wanted {𝓁} xs W64_LIST known.args.out.old
+
+-- ============================================================================
+-- Top-level `adler32_avx512_vnni` proofs
+-- ============================================================================
+
+pub adler32_avx512_vnni-batches-init {𝓁} : adler32_avx512_vnni-batches-init-goal {𝓁}
+adler32_avx512_vnni-batches-init known =
+    let h_and = bit_and_ffff known.args.adler in
+    let h_s2 : (known.args.adler / 65536) % 65536 ≡ known.args.adler / 65536 = omega only (known.ranges.adler) in
+    (omega, omega only (known.s1.is), omega only (known.s2.is),
+     grind only (known.s1.is, h_and),
+     grind only (known.s2.is, h_s2))
+
+pub adler32_avx512_vnni-reduce-preserved {𝓁} : adler32_avx512_vnni-reduce-preserved-goal {𝓁}
+adler32_avx512_vnni-reduce-preserved known =
+    let rinv = known.reduce.invariant in
+    let k = known.reduce.k in
+    let pos = known.batches.pos in
+    let blocks = known.if-rem_blocks-ge256.blocks in
+    let xs = known.args.buf.now in
+    let sub = known.index.result.now in
+    let out_new = known.borrow-adler32_vnni_batch256.new in
+    let h_blks_le : blocks ≤ known.rem_blocks.result =
+        elim known.if-rem_blocks-ge256.branch [
+          inl way ↦ omega only (way.if-rem_blocks-ge256.is, way.blocks-is)
+        | inr way ↦ omega only (way.blocks-is)
+        ] in
+    let h_sub : sub ≡ take (blocks * 256) (drop pos xs) =
+        grind only (known.index.ensures.value, known.batch_bytes.is) ∙ drop_take_add pos (blocks * 256) xs in
+    let h_len_sub : length sub ≡ blocks * 256 =
+        rw h_sub (grind only (lengths, known.batches.invariant.0, h_blks_le, known.rem_blocks.is, known.len-n.ensures.value)) in
+    let h_out_eq = known.adler32_vnni_batch256.ensures.value in
+    let h_m : length sub / 256 ≡ blocks = omega only h_len_sub in
+    let h_get_sub : (i : ℕ) → i < 256 * blocks → get_or sub i 0 ≡ get_or (drop pos xs) i 0 =
+        λ i hi. rw h_sub (get_or_take (blocks * 256) i (drop pos xs) (omega only hi)) in
+    let h_elem_c : get_or out_new k 0 ≡ vnni_out_c (drop pos xs) blocks k =
+        ap (λ l. get_or l k 0) h_out_eq
+        ∙ Adler32Vnni.wanted_c {𝓁} sub W64_LIST known.batches.out k known.reduce-test.is
+        ∙ ap (λ m. vnni_out_c sub m k) h_m
+        ∙ vnni_out_c_cong sub (drop pos xs) blocks k h_get_sub known.reduce-test.is in
+    let h_elem_p : get_or out_new (16 + k) 0 ≡ vnni_out_p (drop pos xs) blocks k =
+        ap (λ l. get_or l (16 + k) 0) h_out_eq
+        ∙ Adler32Vnni.wanted_p {𝓁} sub W64_LIST known.batches.out k known.reduce-test.is
+        ∙ ap (λ m. vnni_out_p sub m k) h_m
+        ∙ vnni_out_p_cong sub (drop pos xs) blocks k h_get_sub known.reduce-test.is in
+    let h_elem_w : get_or out_new (32 + k) 0 ≡ vnni_out_w (drop pos xs) blocks k =
+        ap (λ l. get_or l (32 + k) 0) h_out_eq
+        ∙ Adler32Vnni.wanted_w {𝓁} sub W64_LIST known.batches.out k known.reduce-test.is
+        ∙ ap (λ m. vnni_out_w sub m k) h_m
+        ∙ vnni_out_w_cong sub (drop pos xs) blocks k h_get_sub known.reduce-test.is in
+    let e_c : known.element-out.value ≡ get_or out_new k 0 =
+        grind only (get_elem?-eq-get_or {A = ℕ} out_new 0, known.ranges-returned-out.out-length,
+                    known.reduce-test.is, known.element-out.is) in
+    let e_p : known.element-out-2.value ≡ get_or out_new (16 + k) 0 =
+        grind only (get_elem?-eq-get_or {A = ℕ} out_new 0, known.ranges-returned-out.out-length,
+                    known.reduce-test.is, known.element-out-2.is) in
+    let e_w : known.element-out-3.value ≡ get_or out_new (32 + k) 0 =
+        grind only (get_elem?-eq-get_or {A = ℕ} out_new 0, known.ranges-returned-out.out-length,
+                    known.reduce-test.is, known.element-out-3.is) in
+    let hk_suc : known.k.result ≡ suc k = omega only known.k.is in
+    (omega only (known.reduce-test.is, known.k.is),
+     omega only (rinv.1, known.sc.is, known.k.is, known.ranges-out.value),
+     omega only (rinv.2, known.sp.is, known.k.is, known.ranges-out-2.value),
+     omega only (rinv.3, known.sw.is, known.k.is, known.ranges-out-3.value),
+     rw (known.sc.is, rinv.4, e_c, h_elem_c, hk_suc) refl,
+     rw (known.sp.is, rinv.5, e_p, h_elem_p, hk_suc) refl,
+     rw (known.sw.is, rinv.6, e_w, h_elem_w, hk_suc) refl)
+
+pub adler32_avx512_vnni-batches-preserved {𝓁} : adler32_avx512_vnni-batches-preserved-goal {𝓁}
+adler32_avx512_vnni-batches-preserved known =
+    let binv = known.batches.invariant in
+    let rinv = known.reduce.invariant in
+    let pos = known.batches.pos in
+    let xs = known.args.buf.now in
+    let blocks = known.if-rem_blocks-ge256.blocks in
+    let hk : known.reduce.k ≡ 16 = omega only (rinv.0, known.reduce-test.is) in
+    let h_blks_le : blocks ≤ known.rem_blocks.result =
+        elim known.if-rem_blocks-ge256.branch [
+          inl way ↦ omega only (way.if-rem_blocks-ge256.is, way.blocks-is)
+        | inr way ↦ omega only (way.blocks-is)
+        ] in
+    let h_len_drop : 256 * blocks ≤ length (drop pos xs) =
+        grind only (lengths, binv.0, h_blks_le, known.rem_blocks.is, known.len-n.ensures.value) in
+    let law = adler_vnni_chunks_law known.batches.s1 known.batches.s2 (drop pos xs) blocks h_len_drop in
+    let seg = take (256 * blocks) (drop pos xs) in
+    let h_split : take known.pos.result xs ≡ take pos xs ++ seg =
+        ap (λ m. take m xs) (omega only (known.pos.is, known.batch_bytes.is))
+        ∙ take_add pos (256 * blocks) xs in
+    let s1_0 = known.args.adler % 65536 in
+    let s2_0 = (known.args.adler / 65536) % 65536 in
+    let h_s1 : (known.s1_64.result + known.reduce.sc) % known.base64.result
+        ≡ adler_s1_raw s1_0 (take known.pos.result xs) % BASE =
+        let p1 = ap (λ l. adler_s1_raw s1_0 l % BASE) h_split in
+        let p2 = ap (λ v. v % BASE) (adler_s1_append s1_0 (take pos xs) seg) in
+        let p3 = sym (adler_s1_mod (adler_s1_raw s1_0 (take pos xs)) seg) in
+        let p4 = ap (λ a. adler_s1_raw a seg % BASE) (sym binv.3) in
+        let p5 = ap (λ v. v % BASE) law.0 in
+        grind only (known.s1_64.is, known.base64.is, rinv.4, hk, sym (p1 ∙ p2 ∙ p3 ∙ p4 ∙ p5)) in
+    let h_s2 : (known.s2_64.result + 256 * known.b64.result * known.s1_64.result
+                + 256 * known.reduce.sp + known.reduce.sw) % known.base64.result
+        ≡ adler_s2_raw s1_0 s2_0 (take known.pos.result xs) % BASE =
+        let p1 = ap (λ l. adler_s2_raw s1_0 s2_0 l % BASE) h_split in
+        let p2 = ap (λ v. v % BASE) (adler_s2_append s1_0 s2_0 (take pos xs) seg) in
+        let p3 = sym (adler_s2_mod (adler_s1_raw s1_0 (take pos xs)) (adler_s2_raw s1_0 s2_0 (take pos xs)) seg) in
+        let p4 = ap (λ a. adler_s2_raw a (adler_s2_raw s1_0 s2_0 (take pos xs) % BASE) seg % BASE) (sym binv.3) in
+        let p5 = ap (λ b. adler_s2_raw known.batches.s1 b seg % BASE) (sym binv.4) in
+        let p6 = ap (λ v. v % BASE) law.1 in
+        grind only (known.b64.is, known.s1_64.is, known.s2_64.is, known.base64.is,
+                    rinv.5, rinv.6, hk, sym (p1 ∙ p2 ∙ p3 ∙ p4 ∙ p5 ∙ p6)) in
+    (omega only (known.pos.is, known.batch_bytes.is, h_blks_le, known.rem_blocks.is, known.len-n.ensures.value, binv.0),
+     omega only (known.base64.is),
+     omega only (known.base64.is),
+     h_s1,
+     h_s2)
+
+pub adler32_avx512_vnni-tail-preserved {𝓁} : adler32_avx512_vnni-tail-preserved-goal {𝓁}
+adler32_avx512_vnni-tail-preserved known =
+    let inv = known.tail.invariant in
+    let pos = known.tail.pos in
+    let xs = known.args.buf.now in
+    let b = known.element-buf.value in
+    let s1_0 = known.args.adler % 65536 in
+    let s2_0 = (known.args.adler / 65536) % 65536 in
+    let h_take : take known.pos.result xs ≡ take pos xs ++ [ b ] =
+        ap (λ k. take k xs) known.pos.is ∙ take_next xs pos known.element-buf.is in
+    let h_s1_raw : adler_s1_raw s1_0 (take known.pos.result xs) ≡ adler_s1_raw s1_0 (take pos xs) + b =
+        ap (adler_s1_raw s1_0) h_take ∙ adler_s1_append s1_0 (take pos xs) [ b ] in
+    let h_s2_raw : adler_s2_raw s1_0 s2_0 (take known.pos.result xs)
+        ≡ adler_s2_raw s1_0 s2_0 (take pos xs) + (adler_s1_raw s1_0 (take pos xs) + b) =
+        ap (adler_s2_raw s1_0 s2_0) h_take ∙ adler_s2_append s1_0 s2_0 (take pos xs) [ b ] in
+    let h_s1_mod : known.s1-2.result % BASE ≡ adler_s1_raw s1_0 (take known.pos.result xs) % BASE =
+        grind only (known.s1-2.is, inv.5, h_s1_raw) in
+    let h_s2_mod : known.s2-2.result % BASE ≡ adler_s2_raw s1_0 s2_0 (take known.pos.result xs) % BASE =
+        grind only (known.s2-2.is, known.s1-2.is, inv.5, inv.6, h_s1_raw, h_s2_raw) in
+    (omega only (inv.0, known.pos.is),
+     omega only (known.tail-test.is, known.len-n.ensures.value, known.pos.is),
+     omega only (known.batches-test.is, known.tail-test.is, known.len-n.ensures.value, known.pos.is, inv.0, inv.1),
+     omega only (inv.0, inv.3, known.s1-2.is, known.pos.is, known.ranges-buf.value),
+     grind only (inv.0, inv.3, inv.4, known.s1-2.is, known.s2-2.is, known.pos.is, known.ranges-buf.value),
+     h_s1_mod,
+     h_s2_mod)
+
+pub adler32_avx512_vnni-returns {𝓁} : adler32_avx512_vnni-returns-goal {𝓁}
+adler32_avx512_vnni-returns known =
+    let inv = known.tail.invariant in
+    let h_eq : known.tail.pos ≡ length known.args.buf.now =
+        omega only (inv.1, known.tail-test.is, known.len-n.ensures.value) in
+    let h_take : take known.tail.pos known.args.buf.now ≡ known.args.buf.now =
+        ap (λ k. take k known.args.buf.now) h_eq ∙ take_all known.args.buf.now in
+    grind (known.s1-2.is, known.s2-2.is, inv.5, inv.6, h_take, bit_laws)

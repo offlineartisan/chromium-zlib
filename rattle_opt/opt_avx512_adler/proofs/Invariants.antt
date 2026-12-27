@@ -1,0 +1,75 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use
+    List, drop, length, take, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+from Rattle.chromium_zlib_base.specs use BASE, adler_s1_raw, adler_s2_raw
+from Rattle.chromium_zlib_opt_avx512_adler.specs use
+    slot_bytes, slot_pref, slot_wbytes, sum_upto, vnni_out_c, vnni_out_p, vnni_out_w
+from Rattle.chromium_zlib_opt_avx512_adler.crate.given use
+    adler32_avx512_vnni-given, adler32_vnni_batch256-given
+
+abbrev pub adler32_vnni_batch256 {𝓁} : adler32_vnni_batch256-given {𝓁, _}
+adler32_vnni_batch256 = record {
+  ref_lanes = λ now.
+      (now.k ≤ 16)
+      × (length now.out.old ≡ 48)
+      × ((i : ℕ) → i < now.k →
+          (get_or now.out.old i 0 ≡ vnni_out_c now.args.buf.now (length now.args.buf.now / 256) i)
+          × (get_or now.out.old (16 + i) 0 ≡ vnni_out_p now.args.buf.now (length now.args.buf.now / 256) i)
+          × (get_or now.out.old (32 + i) 0 ≡ vnni_out_w now.args.buf.now (length now.args.buf.now / 256) i));
+  ref_lanes-measure = λ now. 16 - now.k;
+  ref_chunks = λ now.
+      (now.t ≤ length now.args.buf.now / 256)
+      × (now.c0 ≡ slot_bytes now.args.buf.now now.t 0 now.k)
+      × (now.c1 ≡ slot_bytes now.args.buf.now now.t 1 now.k)
+      × (now.c2 ≡ slot_bytes now.args.buf.now now.t 2 now.k)
+      × (now.c3 ≡ slot_bytes now.args.buf.now now.t 3 now.k)
+      × (now.p0 ≡ slot_pref now.args.buf.now now.t 0 now.k + slot_pref now.args.buf.now now.t 2 now.k)
+      × (now.p1 ≡ slot_pref now.args.buf.now now.t 1 now.k + slot_pref now.args.buf.now now.t 3 now.k)
+      × (now.w0 ≡ slot_wbytes now.args.buf.now now.t 0 now.k + slot_wbytes now.args.buf.now now.t 2 now.k)
+      × (now.w1 ≡ slot_wbytes now.args.buf.now now.t 1 now.k + slot_wbytes now.args.buf.now now.t 3 now.k)
+      × (now.c0 ≤ 1020 * now.t)
+      × (now.c1 ≤ 1020 * now.t)
+      × (now.c2 ≤ 1020 * now.t)
+      × (now.c3 ≤ 1020 * now.t)
+      × (now.p0 ≤ 522240 * now.t)
+      × (now.p1 ≤ 522240 * now.t)
+      × (now.w0 ≤ 127500 * now.t)
+      × (now.w1 ≤ 127500 * now.t);
+  ref_chunks-measure = λ now. length now.args.buf / 256 - now.t;
+}
+
+abbrev pub adler32_avx512_vnni {𝓁} : adler32_avx512_vnni-given {𝓁, _}
+adler32_avx512_vnni = record {
+  batches = λ now.
+      (now.pos ≤ length now.args.buf.now)
+      × (now.s1 < BASE)
+      × (now.s2 < BASE)
+      × (now.s1 ≡ adler_s1_raw (now.args.adler % 65536) (take now.pos now.args.buf.now) % BASE)
+      × (now.s2 ≡ adler_s2_raw (now.args.adler % 65536) ((now.args.adler / 65536) % 65536)
+                    (take now.pos now.args.buf.now) % BASE);
+  batches-measure = λ now. length now.args.buf - now.pos;
+  reduce = λ now.
+      (now.k ≤ 16)
+      × (now.sc ≤ now.k * 4294967296)
+      × (now.sp ≤ now.k * 4294967296)
+      × (now.sw ≤ now.k * 4294967296)
+      × (now.sc ≡ sum_upto now.k (vnni_out_c (drop now.pos now.args.buf.now) now.blocks))
+      × (now.sp ≡ sum_upto now.k (vnni_out_p (drop now.pos now.args.buf.now) now.blocks))
+      × (now.sw ≡ sum_upto now.k (vnni_out_w (drop now.pos now.args.buf.now) now.blocks));
+  reduce-measure = λ now. 16 - now.k;
+  tail = λ now.
+      (now.pos-initial ≤ now.pos)
+      × (now.pos ≤ length now.args.buf.now)
+      × (now.pos - now.pos-initial ≤ 256)
+      × (now.s1 ≤ (BASE - 1) + 255 * (now.pos - now.pos-initial))
+      × (2 * now.s2 ≤ 2 * (BASE - 1) * ((now.pos - now.pos-initial) + 1)
+                       + 255 * (now.pos - now.pos-initial) * ((now.pos - now.pos-initial) + 1))
+      × (now.s1 % BASE ≡ adler_s1_raw (now.args.adler % 65536) (take now.pos now.args.buf.now) % BASE)
+      × (now.s2 % BASE ≡ adler_s2_raw (now.args.adler % 65536) ((now.args.adler / 65536) % 65536)
+                           (take now.pos now.args.buf.now) % BASE);
+  tail-measure = λ now. length now.args.buf - now.pos;
+}

@@ -131,3 +131,23 @@
 | Stack frame `fill_window` (`OFF` / `ON`) | 80 B / 64 B | 64 B / 64 B | **`-16 B`** / `+0 B` |
 | Stack frame `slide_hash_avx2` (`ON`) | — | 8 B | `8 B` |
 | Maintenance (diff on topic branch) | — | 8 files (`+344 / -19` lines) | Zero build-flag or external-dep changes |
+
+---
+
+## Step 5: Hardware Performance Floor Study (`PERF_FLOOR.md`)
+
+- **Full Report:** See [PERF_FLOOR.md](PERF_FLOOR.md) and reproducible 9-gate script [scripts/check_floor.sh](scripts/check_floor.sh) (`exit 0`).
+- **Clean Native C Floor Branch:** `perf/adler32-slide-hash-opt-floor` @ `eb9e5e9` (branched off `cb74c53`, 7 files, `+564/-41`, zero `rattle_opt/` files, zero global `-mavx512*` flags; live PR branch `perf/adler32-slide-hash-opt` remains untouched @ `cb74c53`).
+- **Measured Zen 4 Roofline (Pinned CPU 0):**
+  - Peak Adler-32 VNNI ALU ceiling (dual `vpdpbusd` + `vpaddd`, 256 B/iter): **`156.18 GB/s`** (`30.65 B/cyc` @ 5.096 GHz).
+  - Memory read ceiling: L1d `245.9 GB/s` (16 KiB), L2 `141.7–147.2 GB/s` (64–256 KiB), L2/L3 `127.7 GB/s` (1 MiB), L3 3D V-Cache `115.0 GB/s` (16 MiB), DRAM `44.9–56.9 GB/s` (256 MiB).
+  - `slide_hash` 128 KiB L2 in-place R+W + `vpsubusw` ceiling: **`906.3 ns`** (`144.63 GB/s arr` = `289.26 GB/s` total R+W).
+- **Achieved Native C Floor (`perf/adler32-slide-hash-opt-floor`):**
+  - `adler32` AVX-512 VNNI (runtime-dispatched, Clang / GCC): **`145.66 / 134.62 GB/s`** at 16 KiB (**93.3% / 86.2% of VNNI ALU roof**), **`142.52 / 136.06 GB/s`** at 256 KiB (**96.8% / 92.4% of L2 roof**), **`123.19 / 120.82 GB/s`** at 1 MiB (**96.5% / 94.6% of L2/L3 roof**), **`119.31 / 119.01 GB/s`** at 16 MiB (**~100% of L3 3D V-Cache roof**); AVX-512 BW non-VNNI fallback `70.5–76.1 GB/s`.
+  - `adler32` Scalar `OFF` 2× SWAR (`len >= 128`, 1× SWAR for `32..127`): **`14.8–15.2 GB/s`** on both GCC and Clang (zero small-buffer regression).
+  - `slide_hash` AVX-512 (runtime-dispatched 4× `vpsubusw`, 128 KiB): **`922.7 ns` (`142.06 GB/s arr`, 98.2% of L2 floor)** on Clang and **`927.4 ns` (`141.33 GB/s arr`, 97.7% of L2 floor)** on GCC.
+  - `crc32` (`ENABLE_SIMD_AVX512=ON` VPCLMULQDQ): **`77.1–77.5 GB/s`** (16 KiB, ~99.8% of Zen 4 `vpclmulqdq` compute floor); end-to-end 1 MiB `inflate` reaches **`2.13–2.18 GB/s`** with `adler32` reduced to `1.9–2.5%` of total runtime.
+- **New Proved 0-Axiom Rattle AVX-512 `asm fn` Crates (on `rattle-opt`):**
+  - `//opt_avx512:chromium_zlib_opt_avx512` (`slide_hash_avx512`, `#![total]`, 0 axioms, `0 ud2`): **`936.1–944.3 ns` (`138.80–140.01 GB/s arr`, 96.0–96.8% of L2 floor)**.
+  - `//opt_avx512_adler:chromium_zlib_opt_avx512_adler` (`adler32_vnni_batch256` + `adler32_avx512_vnni`, `#![total]`, 0 axioms, `0 ud2`): **`133.90 GB/s` (16 KiB), `133.77 GB/s` (64 KiB, 94.4% L2 floor), `138.75 GB/s` (256 KiB, 94.2% L2 floor), `114.66 GB/s` (1 MiB), `109.63 GB/s` (16 MiB, 95.3% L3 floor)**.
+  - Verified by `//bench_avx512:bench_avx512` (`proved = True`, `o3 = True`, `whole_program = True`, 0 axioms), 5/5 Rattle + native C planted-bug rejections, ASan+UBSan across all 4 runtime fallback tiers, ARM64 QEMU (`OFF` + `NEON`), and WASM32-WASI compile checks.

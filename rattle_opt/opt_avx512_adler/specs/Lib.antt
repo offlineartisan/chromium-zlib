@@ -1,0 +1,75 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from native.List use get_or, length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from Rattle.chromium_zlib_base.specs use adler_s1_raw, adler_s2_raw
+
+-- Labels for `adler32_vnni_batch256`.
+abbrev pub vnni_loop : ℕ
+vnni_loop = 0
+
+abbrev pub vnni_done : ℕ
+vnni_done = 1
+
+-- Exact 64-byte weight table [64, 63, ..., 1].
+abbrev pub w64_from : ℕ → List ℕ
+w64_from zero = []
+w64_from (suc n) = suc n ∷ w64_from n
+
+abbrev pub W64_LIST : List ℕ
+W64_LIST = w64_from 64
+
+-- 4-byte unweighted and weighted sums at byte offset `off`.
+abbrev pub quad_sum : List ℕ → ℕ → ℕ
+quad_sum xs off =
+    get_or xs off 0 + get_or xs (off + 1) 0 + get_or xs (off + 2) 0 + get_or xs (off + 3) 0
+
+abbrev pub quad_wsum : List ℕ → ℕ → ℕ → ℕ
+quad_wsum xs off w =
+    w * get_or xs off 0
+    + (w - 1) * get_or xs (off + 1) 0
+    + (w - 2) * get_or xs (off + 2) 0
+    + (w - 3) * get_or xs (off + 3) 0
+
+-- Per-slot (0..3), per-lane (0..15) accumulators over `m` 256-byte chunks.
+abbrev pub slot_bytes : List ℕ → ℕ → ℕ → ℕ → ℕ
+slot_bytes _ zero _ _ = 0
+slot_bytes xs (suc m) slot k = slot_bytes xs m slot k + quad_sum xs (256 * m + 64 * slot + 4 * k)
+
+abbrev pub slot_pref : List ℕ → ℕ → ℕ → ℕ → ℕ
+slot_pref _ zero _ _ = 0
+slot_pref xs (suc m) slot k = slot_pref xs m slot k + slot_bytes xs m slot k
+
+abbrev pub slot_wbytes : List ℕ → ℕ → ℕ → ℕ → ℕ
+slot_wbytes _ zero _ _ = 0
+slot_wbytes xs (suc m) slot k =
+    slot_wbytes xs m slot k + quad_wsum xs (256 * m + 64 * slot + 4 * k) (64 - 4 * k)
+
+-- Output element at index `idx` in `0..48` for `m` 256-byte chunks.
+abbrev pub vnni_out_c : List ℕ → ℕ → ℕ → ℕ
+vnni_out_c xs m k =
+    slot_bytes xs m 0 k + slot_bytes xs m 1 k + slot_bytes xs m 2 k + slot_bytes xs m 3 k
+
+abbrev pub vnni_out_p : List ℕ → ℕ → ℕ → ℕ
+vnni_out_p xs m k =
+    slot_pref xs m 0 k + slot_pref xs m 1 k + slot_pref xs m 2 k + slot_pref xs m 3 k
+
+abbrev pub vnni_out_w : List ℕ → ℕ → ℕ → ℕ
+vnni_out_w xs m k =
+    slot_wbytes xs m 0 k + slot_wbytes xs m 1 k + slot_wbytes xs m 2 k + slot_wbytes xs m 3 k
+    + 64 * (3 * slot_bytes xs m 0 k + 2 * slot_bytes xs m 1 k + slot_bytes xs m 2 k)
+
+abbrev pub list_tab : ℕ → ℕ → (ℕ → ℕ) → List ℕ
+list_tab _ zero _ = []
+list_tab off (suc n) f = f off ∷ list_tab (suc off) n f
+
+abbrev pub vnni_batch_out : List ℕ → ℕ → List ℕ
+vnni_batch_out xs m =
+    list_tab 0 16 (vnni_out_c xs m)
+    ++ list_tab 0 16 (vnni_out_p xs m)
+    ++ list_tab 0 16 (vnni_out_w xs m)
+
+-- Sum of `f 0 + ... + f (n - 1)`.
+abbrev pub sum_upto : ℕ → (ℕ → ℕ) → ℕ
+sum_upto zero _ = 0
+sum_upto (suc n) f = sum_upto n f + f n
